@@ -60,12 +60,12 @@ BODY="$TMPDIR_TEST/t5.json"
 code=$(code_of "$BODY" -H "Authorization: Bearer $TOKEN" "$BASE/api/file/my-images")
 [ "$code" = "200" ] && grep -q '"code":200' "$BODY" && ok "查询我的图片成功" || fail "查询我的图片失败"
 
-echo "===== T6 文搜图（CLIP 向量检索）===="
+echo "===== T6 文搜图（当前实现为关键词匹配，不经过 CLIP 文本编码器）===="
 BODY="$TMPDIR_TEST/t6.json"
 code=$(code_of "$BODY" -X POST -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' -d '{"query":"a blue square"}' "$BASE/api/file/search")
+  -H 'Content-Type: application/x-www-form-urlencoded' --data 'query=a%20blue%20square' "$BASE/api/file/search")
 echo "  HTTP $code / resp: $(head -c 200 "$BODY")"
-[ "$code" = "200" ] && grep -q '"code":200' "$BODY" && ok "文搜图成功（CLIP 检索链路通）" || fail "文搜图失败"
+[ "$code" = "200" ] && grep -q '"code":200' "$BODY" && ok "文搜图接口连通（未校验检索结果相关性）" || fail "文搜图失败"
 
 echo "===== T7 历史记录 ====="
 BODY="$TMPDIR_TEST/t7.json"
@@ -77,16 +77,16 @@ if [ "${AIWEAR_HAS_REAL_API_KEY:-0}" = "1" ] && [ -n "$IMG_URL" ]; then
   BODY="$TMPDIR_TEST/t8.json"
   code=$(code_of "$BODY" -X POST -H "Authorization: Bearer $TOKEN" \
     -H 'Content-Type: application/json' \
-    -d "{\"imageUrl\":\"$IMG_URL\",\"instruction\":\"make it brighter\"}" "$BASE/api/file/edit")
+    -d "{\"image\":\"$IMG_URL\",\"instruction\":\"make it brighter\"}" "$BASE/api/file/edit")
   [ "$code" = "200" ] && grep -q '"code":200' "$BODY" && ok "AI 编辑成功" || fail "AI 编辑失败"
 else
   skip "未配置真实 API Key，跳过 AI 生成类接口（不伪造结果）"
 fi
 
-echo "===== T9 登出（Redis Token 失效验证）===="
+echo "===== T9 登出（删除 Redis 会话键；JWT 过期前仍可用）===="
 BODY="$TMPDIR_TEST/t9.json"
 code=$(code_of "$BODY" -X POST -H "Authorization: Bearer $TOKEN" "$BASE/api/user/logout")
-[ "$code" = "200" ] && grep -q '"code":200' "$BODY" && ok "登出成功（Redis 写入通）" || fail "登出失败"
+[ "$code" = "200" ] && grep -q '"code":200' "$BODY" && ok "登出接口成功（不验证旧 Token 失效）" || fail "登出失败"
 
 echo ""
 echo "===== 汇总: PASS=$PASS FAIL=$FAIL SKIP=$SKIP ====="

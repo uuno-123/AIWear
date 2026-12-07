@@ -96,7 +96,9 @@ services:
       REDIS_PORT: 6379
       REDIS_DB: 0
       PYTHON_SERVICE_BASE_URL: http://aiwear-python:5000
-      # 图片 URL 用相对路径，避免写死 127.0.0.1 导致浏览器访问自身
+      # 已知限制：/files/ 是相对 URL，浏览器可直接使用，但 Python 侧 requests.get()
+      # 与 Java 的 edit/merge 下载需要绝对 URL；完整跨服务链路在此配置下未验证。
+      # 本地可复现方案见 docs/LOCAL_SETUP.md。
       LOCAL_STORAGE_DIR: /app/local-oss
       LOCAL_STORAGE_BASE_URL: /files/
       LOCAL_STORAGE_MAX_SIZE: 52428800

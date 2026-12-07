@@ -5,7 +5,8 @@ import vue from '@vitejs/plugin-vue'
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   /** 后端 API 地址，开发时将所有 /api 请求代理到此地址（可在 .env.development 中设置 PROXY_TARGET） */
-  const proxyTarget = env.PROXY_TARGET || 'http://localhost:8080'
+  // Java 后端默认监听 8081（见 application.yml），代理目标需与之一致
+  const proxyTarget = env.PROXY_TARGET || 'http://localhost:8081'
 
   return {
     plugins: [vue()],

@@ -1,141 +1,59 @@
-# AI Wear · 智能穿搭 · 前端
+# AIWear 前端（Vue 3 + Vite）
 
-学生演示项目：基于 Vue3 + Vite 的图片处理台前端，支持图片编辑、合并、检索与历史记录。
+本目录是 AIWear 的 Web 前端：登录/注册、我的图片、文搜图、图搜图、AI 编辑、AI 合并、历史记录。接口由 Java 后端 `/api/**` 提供，Python AI 服务不直接对前端暴露。
 
----
+> 项目整体说明、架构和演示前提请先看仓库根目录 `README.md` 与 `docs/`。
 
-## 学生演示说明（学习路径）
+## 技术栈与代码结构
 
-本项目适合用于学习 **Vue 3 组合式 API**、**Vue Router**、**Pinia**、**Axios** 与 **Element Plus** 的配合使用。建议按以下顺序阅读代码：
-
-1. **入口与根组件**  
-   - `src/main.js`：应用如何挂载，插件注册顺序（Pinia 需在 Router 前，因路由守卫会读登录态）。  
-   - `src/App.vue`：根布局如何根据是否登录切换「登录页」与「后台壳（侧栏+顶栏+内容区）」。
-
-2. **路由与权限**  
-   - `src/router/index.js`：路由表、懒加载、`meta.auth` 与 `beforeEach` 登录守卫（未登录跳转登录页并带 `redirect`）。
-
-3. **登录态**  
-   - `src/store/auth.js`：Pinia 定义、token/user 持久化到 localStorage、`setAuth`/`clear` 的用法。
-
-4. **请求层**  
-   - `src/services/http.js`：Axios 实例、请求拦截器（自动带 token）、响应拦截器（统一处理 code≠200 与网络错误）。  
-   - `src/services/api.js`：按业务封装的接口（登录、上传、编辑、合并、检索、记录），以及 `postPythonForm` 对表单编码与长超时的处理。
-
-5. **页面与组件**  
-   - `views/*.vue`：各页面数据流（ref/computed）、与 api 的调用、表单校验与用户提示（ElMessage）。  
-   - `components/ImageSelectModal.vue`：双模式（单选/双选）、v-model 与 @confirm 的用法。
-
-**重点模块**：登录守卫与 redirect、Pinia 持久化、http 拦截器统一带 token 与报错、编辑/合并页的提交与重置流程、文搜图与图搜图的参数差异（query vs file）。
-
----
-
-## 技术栈
-
-- **Vue 3** + **Vite 7**
-- **Vue Router 4**、**Pinia**（登录态）
-- **Element Plus**、**Axios**
-
----
-
-## 快速开始
-
-### 环境要求
-
-- Node.js（建议 18+）
-- 后端服务：Java（8080）+ Python 图片处理（由 Java 转发）
-
-### 启动步骤
-
-```bash
-# 安装依赖（首次）
-npm install
-
-# 启动开发服务
-npm run dev
-```
-
-默认访问：`http://localhost:5173`。请先启动后端，再访问前端。
-
-### 常用脚本
-
-| 命令 | 说明 |
-|------|------|
-| `npm run dev` | 启动开发服务器 |
-| `npm run build` | 生产构建 |
-| `npm run preview` | 预览构建结果 |
-
----
-
-## 项目结构
+- Vue 3（组合式 API）、Vue Router 4、Pinia、Axios、Element Plus、Vite。
 
 ```
 src/
-├── main.js              # 入口：Vue、Pinia、路由、Element Plus
-├── App.vue              # 根组件：登录页 / 后台布局（侧栏 + 顶栏 + 内容区）
-├── style.css            # 全局样式与 CSS 变量
-├── router/index.js      # 路由与登录守卫（未登录跳转登录页）
-├── store/auth.js        # 登录态（token、用户信息，持久化 localStorage）
-├── services/
-│   ├── http.js          # Axios 实例：baseURL、自动带 token、统一错误处理
-│   └── api.js           # 接口封装（登录、上传、编辑、合并、检索、记录）
-├── views/
-│   ├── LoginView.vue    # 登录/注册
-│   ├── EditView.vue     # 图片编辑（单图 + 指令）
-│   ├── MergeView.vue    # 图片合并（双图 + 指令）
-│   ├── ImagesView.vue   # 我的图片 + 文搜图 / 图搜图
-│   └── RecordsView.vue  # 历史记录（表格）
-├── components/
-│   ├── AppHeader.vue    # 顶栏
-│   ├── AppSidebar.vue   # 侧栏导航
-│   └── ImageSelectModal.vue  # 选择图片弹框
-└── assets/              # 静态资源（图标、占位图等）
+├── main.js                     # 入口：Pinia / Router / Element Plus 注册
+├── App.vue                     # 登录页与后台布局切换
+├── assets/styles/style.css     # 全局样式
+├── router/index.js             # 路由表 + meta.auth 登录守卫
+├── store/auth.js               # JWT / 用户信息持久化（localStorage）
+├── services/http.js            # Axios 实例：统一带 Bearer Token、统一错误处理
+├── services/api.js             # 业务接口封装
+├── views/                      # Login / Edit / Merge / Images / Records 五个页面
+└── components/                 # AppHeader / AppSidebar / ImageSelectModal
 ```
 
-**建议阅读顺序**：`main.js` → `router/index.js` → `store/auth.js` → `services/http.js` → `services/api.js` → 任意 `views/*.vue`。
+建议阅读顺序：`main.js` → `router/index.js` → `store/auth.js` → `services/http.js` → `services/api.js` → `views/*.vue`。
 
----
+## 真实接口调用
 
-## 接口与代理
+`api.js` 中封装的调用（baseURL 为 `/api`）：
 
-- **Java**：对外提供 `/api/**`，前端通过 Vite 代理访问，无需跨域。
-- **Python 图片处理**：由 Java 的 `/api/file/python/*` 转发并保存结果。
+| 前端函数 | 方法 / 路径 | 调用页面 |
+|---|---|---|
+| `sendCode` | POST `/user/send-code` | 登录页 |
+| `auth` | POST `/user/auth` | 登录页 |
+| `logout` | POST `/user/logout` | 顶栏 |
+| `uploadMyImage` | POST `/file/upload/image` | 我的图片 |
+| `myImages` | GET `/file/my-images` | 我的图片 / 编辑 / 合并 |
+| `searchImages` | POST `/file/search` | 我的图片（文搜图 / 图搜图） |
+| `editImage` | POST `/file/edit` | 编辑页 |
+| `mergeImages` | POST `/file/merge` | 合并页 |
+| `myRecords` | GET `/record/my` | 历史记录 |
 
-### 开发环境代理
+接口统一返回 `{ code, message, data }`；`code !== 200` 由 `http.js` 拦截并提示。近期接口路径为 `/api/file/edit`、`/api/file/merge`、`/api/file/search`，**不存在 `/api/file/python/*` 路由**。
 
-开发时，前端请求 `/api/xxx` 由 Vite 转发到后端，目标地址由环境变量配置：
+## 本地开发
 
-- 在项目根目录 **`.env.development`** 中设置：
-  ```bash
-  PROXY_TARGET=http://localhost:8080
-  ```
-- 本机覆盖：新建 **`.env.development.local`** 并设置 `PROXY_TARGET=...`，该文件已被 `.gitignore` 忽略。
-- 未设置时，`vite.config.js` 默认使用 `http://localhost:8080`。
-- 生产环境由 Nginx 等做反向代理，不依赖此配置。
+环境：Node.js 18+，Java 后端已启动在 `http://localhost:8081`，MySQL / Redis 可用，Python AI 服务按需要启动。
 
-### 接口返回格式
-
-```json
-{
-  "code": 200,
-  "message": "成功",
-  "data": { ... }
-}
+```bash
+npm install
+# 可选：在 fronted/.env.development.local 中设置 PROXY_TARGET=http://localhost:8081
+npm run dev
 ```
 
-- `code === 200`：成功，前端使用 `data`。
-- `code !== 200`：业务失败，前端在响应拦截器中统一提示 `message`。
-- 网络异常或 4xx/5xx：提示 `response.data.message` 或「请求失败」。
+默认访问 `http://localhost:5173`。生产构建用 `npm run build`，产物在 `fronted/dist/`，由 Nginx 挂载。
 
----
+## 已实现与限制
 
-## 功能概览
-
-| 功能 | 说明 |
-|------|------|
-| 登录/注册 | 邮箱+验证码 或 用户名+密码，成功后存 JWT |
-| 图片编辑 | 从「我的图片」选一张图 + 指令，调用 `/api/file/python/edit` |
-| 图片合并 | 选两张图 + 指令，调用 `/api/file/python/merge` |
-| 文搜图 / 图搜图 | 在「我的图片」页内，调用 `/api/file/python/search` |
-| 我的图片 | 上传、列表 `/api/file/my-images` |
-| 历史记录 | 表格展示 `/api/record/my`，类型为「图片编辑」「图片合并」等 |
+- 已实现：路由守卫与 redirect、登录态持久化、请求头自动带 Token、五类页面交互、图片选择弹框、编辑/合并长超时、文搜图表单编码与图搜图 FormData 的差异处理。
+- 限制：Token 存 localStorage 存在 XSS 风险；无 Token 刷新；没有前端自动化测试；退出时后端失败也会清除本地 Token（服务端旧 JWT 在过期前仍有效）。

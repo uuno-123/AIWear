@@ -65,3 +65,16 @@ AIWear_backup_*/
 
 # ---------- 本地工作记忆（非项目交付物） ----------
 .workbuddy/
+
+# ---------- 阶段性内部报告（保留本地，不进入公开作品集） ----------
+ACCEPTANCE_REPORT.md
+PATCH_ACCEPTANCE_REPORT.md
+SECOND_PHASE_REPORT.md
+THIRD_PHASE_AUDIT.md
+S3-1_IMPLEMENTATION_PLAN.md
+S3-1_BUILD_REPORT.md
+S3_FINAL_REPORT.md
+FINAL_DELIVERY.md
+
+# ---------- 不完整的中间件 Compose 草案（仅本地参考） ----------
+deploy/docker-compose-mid.yml

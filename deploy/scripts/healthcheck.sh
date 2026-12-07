@@ -6,6 +6,15 @@
 # ============================================================
 set -uo pipefail
 
+# 从 deploy/.env 读取 MYSQL_PASSWORD 等变量，避免用空密码误判健康状态
+ENV_FILE="$(dirname "$0")/../.env"
+if [ -f "$ENV_FILE" ]; then
+  set -a
+  # shellcheck disable=SC1090
+  . "$ENV_FILE"
+  set +a
+fi
+
 BASE="${AIWEAR_BASE:-http://127.0.0.1:8080}"
 PASS=0; FAIL=0
 ok()   { echo "  [PASS] $1"; PASS=$((PASS+1)); }
