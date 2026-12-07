@@ -12,7 +12,6 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
-import java.util.Date;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -27,6 +26,7 @@ class JwtUtilTest {
     private ValueOperations<String, String> valueOps;
     private final String secret = "test-secret-key-for-jwt-unit-test-1234567890";
     private final Long expirationHours = 2L;
+    private static final String SESSION_KEY = "jwt:user:10000001";
 
     @BeforeEach
     void setUp() {
@@ -34,7 +34,8 @@ class JwtUtilTest {
         redis = mock(StringRedisTemplate.class);
         valueOps = mock(ValueOperations.class);
         when(redis.opsForValue()).thenReturn(valueOps);
-        when(redis.hasKey(anyString())).thenReturn(false);
+        when(valueOps.get(anyString())).thenReturn(null);
+        when(redis.delete(anyString())).thenReturn(true);
         ReflectionTestUtils.setField(jwtUtil, "redisTemplate", redis);
         ReflectionTestUtils.setField(jwtUtil, "secret", secret);
         ReflectionTestUtils.setField(jwtUtil, "expiration", expirationHours);
@@ -49,7 +50,6 @@ class JwtUtilTest {
 
     @Test
     void generateToken_shouldExpireAtSameTimeAsRedisTtl() {
-        // 修复验证：JWT 有效期必须与 Redis TTL 一致（都是 2 小时）
         String token = jwtUtil.generateToken(buildUser());
         assertNotNull(token);
 
@@ -57,33 +57,78 @@ class JwtUtilTest {
         Claims claims = Jwts.parserBuilder().setSigningKey(key).build().parseClaimsJws(token).getBody();
 
         long ttlMs = claims.getExpiration().getTime() - claims.getIssuedAt().getTime();
-        long expectedMs = expirationHours * 60 * 60 * 1000;
-        assertEquals(expectedMs, ttlMs, "JWT 有效期应等于 expiration 小时，而不是多乘 2");
+        assertEquals(expirationHours * 60 * 60 * 1000, ttlMs, "JWT 有效期应等于 expiration 小时");
+        assertNotNull(claims.get("jti"), "每次签发应带唯一 jti");
+        verify(valueOps).set(eq(SESSION_KEY), eq(token), eq(expirationHours), eq(TimeUnit.HOURS));
+    }
 
-        // Redis TTL 也应为同样的小时数
-        verify(valueOps).set(anyString(), eq(token), eq(expirationHours), eq(TimeUnit.HOURS));
+    @Test
+    void generateToken_shouldProduceUniqueTokens() {
+        // 会话缓存为空时连续签发，jti 保证不会因同秒 iat 拿到完全相同的 token
+        String first = jwtUtil.generateToken(buildUser());
+        String second = jwtUtil.generateToken(buildUser());
+        assertNotEquals(first, second, "登出后重新登录不能复用旧 token");
     }
 
     @Test
     void parseToken_shouldAcceptValidBearerPrefix() {
-        String rawToken = "abc.def.ghi";
-        String result = jwtUtil.parseToken("Bearer " + rawToken);
-        assertEquals(rawToken, result);
-        // 修复验证：前后端兼容，仍使用 Bearer 前缀
+        assertEquals("abc.def.ghi", jwtUtil.parseToken("Bearer abc.def.ghi"));
     }
 
     @Test
     void parseToken_shouldRejectMissingOrWrongPrefix() {
         assertThrows(RuntimeException.class, () -> jwtUtil.parseToken(null));
         assertThrows(RuntimeException.class, () -> jwtUtil.parseToken(""));
-        assertThrows(RuntimeException.class, () -> jwtUtil.parseToken("abc.def.ghi"), "缺少 Bearer 前缀应抛异常");
-        assertThrows(RuntimeException.class, () -> jwtUtil.parseToken("Bearer "), "空的 Bearer token 应抛异常");
-        assertThrows(RuntimeException.class, () -> jwtUtil.parseToken("bearer abc"), "前缀大小写错误应抛异常");
+        assertThrows(RuntimeException.class, () -> jwtUtil.parseToken("abc.def.ghi"));
+        assertThrows(RuntimeException.class, () -> jwtUtil.parseToken("Bearer "));
+        assertThrows(RuntimeException.class, () -> jwtUtil.parseToken("bearer abc"));
     }
 
     @Test
-    void getUserId_shouldParseCorrectUserId() throws Exception {
+    void validateSecret_shouldRejectMissingWeakAndPlaceholderKeys() {
+        ReflectionTestUtils.setField(jwtUtil, "secret", "");
+        assertThrows(IllegalStateException.class, () -> jwtUtil.validateSecret());
+        ReflectionTestUtils.setField(jwtUtil, "secret", "short");
+        assertThrows(IllegalStateException.class, () -> jwtUtil.validateSecret());
+        ReflectionTestUtils.setField(jwtUtil, "secret", "aiwear-local-dev-placeholder-change-me-please-2026");
+        assertThrows(IllegalStateException.class, () -> jwtUtil.validateSecret());
+        ReflectionTestUtils.setField(jwtUtil, "secret", "CHANGE_ME_USE_A_RANDOM_32_PLUS_CHAR_SECRET");
+        assertThrows(IllegalStateException.class, () -> jwtUtil.validateSecret());
+        ReflectionTestUtils.setField(jwtUtil, "secret", secret);
+        assertDoesNotThrow(() -> jwtUtil.validateSecret());
+    }
+
+    @Test
+    void getUserId_shouldParseCorrectUserIdWhenSessionMatches() {
         String token = jwtUtil.generateToken(buildUser());
+        when(valueOps.get(SESSION_KEY)).thenReturn(token);
         assertEquals(10000001L, jwtUtil.getUserId(token));
+    }
+
+    @Test
+    void getUserId_shouldRejectTokenAfterLogout() {
+        // 安全修复验证：登出删除会话键后，验签通过但 Redis 中无会话的旧 JWT 必须失效
+        String token = jwtUtil.generateToken(buildUser());
+        when(valueOps.get(SESSION_KEY)).thenReturn(null);
+        RuntimeException ex = assertThrows(RuntimeException.class, () -> jwtUtil.getUserId(token));
+        assertEquals("登录状态已失效，请重新登录", ex.getMessage());
+    }
+
+    @Test
+    void getUserId_shouldRejectMismatchedToken() {
+        String token = jwtUtil.generateToken(buildUser());
+        when(valueOps.get(SESSION_KEY)).thenReturn("another-session-token");
+        assertThrows(RuntimeException.class, () -> jwtUtil.getUserId(token));
+    }
+
+    @Test
+    void removeToken_shouldOnlyDeleteMatchingSessionToken() {
+        String token = jwtUtil.generateToken(buildUser());
+        when(valueOps.get(SESSION_KEY)).thenReturn(token);
+        assertTrue(jwtUtil.removeToken(token));
+        verify(redis).delete(SESSION_KEY);
+
+        when(valueOps.get(SESSION_KEY)).thenReturn("another-session-token");
+        assertFalse(jwtUtil.removeToken(token));
     }
 }

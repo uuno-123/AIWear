@@ -18,7 +18,7 @@
 ### 亮点 3：Spring Boot 分层架构与统一横切处理
 
 - **依据**：`controller/`、`service/impl/`、`mapper/` 分层；`common/Result.java`；`exception/GlobalExceptionHandler.java`；`log/ApiLogAspect.java`。
-- **可讲点**：`@Around` 日志切面按参数名脱敏；异常继续传播交给全局处理器；13 个单元测试保护异常传播、脱敏、JWT 与验证码逻辑。
+- **可讲点**：`@Around` 日志切面按参数名脱敏；异常继续传播交给全局处理器；26 个单元测试保护异常传播、脱敏、JWT 会话、验证码与跨服务 URL 安全逻辑。
 
 ### 亮点 4：完整的图片上传与本地持久化链路
 
@@ -36,17 +36,17 @@
 
 - **依据**：`AIWear/Dockerfile` 多阶段 Maven/JDK17→JRE17；`AIWearPython/Dockerfile` CPU Torch + gunicorn 单 worker；`deploy/docker-compose.yml` 五服务、健康检查、Volume 持久化。
 - **可讲点**：模型不进镜像、通过只读 Volume 挂载；容器服务名互访；最小端口暴露。
-- **边界**：镜像构建与容器 E2E 未在本机通过；相对 URL 冲突未解决。
+- **边界**：镜像构建与容器 E2E 未在本机通过；相对/绝对地址已分离，但未做容器实机验证。
 
 ### 亮点 7：安全整改与工程诚实性
 
-- **依据**：密钥全部环境变量化；`.gitignore` 排除 `.env`/模型/数据/产物；Git 全历史扫描 0 命中；`ApiLogAspectTest` 保护异常传播；`docs/DEVELOPMENT_NOTES.md` 记录文档与代码对齐过程。
+- **依据**：密钥全部环境变量化且 JWT 启动期校验强度；`.gitignore` 排除 `.env`/模型/数据/产物；Git 全历史扫描 0 命中；服务间令牌、下载 SSRF 防护、JWT 会话吊销、验证码失败锁定均有单元测试；`docs/DEVELOPMENT_NOTES.md` 记录文档与代码对齐过程。
 - **可讲点**：为何「删当前文件」不足以修复密钥泄露，必须扫历史；如何把设计文档与真实实现对齐，避免简历夸大。
 
 ## 2. 简历项目描述（AI 应用 / Agent 开发方向）
 
 > **AIWear｜多模态图像平台（个人项目，2026）**
-> 设计并实现 Java Spring Boot 业务后端与 Python Flask AI 服务协作的多模态图像平台。后端基于 Spring Boot 3.2 + MyBatis-Plus 完成用户认证、图片元数据管理、操作记录与统一响应/异常处理；AI 服务基于 Transformers + CLIP 实现图像 512 维向量化与归一化，结合 Redis 向量索引完成以图搜图，并接入 DashScope 模型实现图片描述、内容审核与指令式图像编辑/合并。前端使用 Vue 3 + Pinia + Axios 实现登录、图片管理、检索与历史页面；通过 Docker Compose 编排 Nginx、Java、Python、MySQL、Redis 五服务。项目完成 Maven 单元测试 13 例、前端生产构建与 Python 模块/模型加载验证，并在文档中明确标注未验证链路。
+> 设计并实现 Java Spring Boot 业务后端与 Python Flask AI 服务协作的多模态图像平台。后端基于 Spring Boot 3.2 + MyBatis-Plus 完成用户认证、图片元数据管理、操作记录与统一响应/异常处理；AI 服务基于 Transformers + CLIP 实现图像 512 维向量化与归一化，结合 Redis 向量索引完成以图搜图，并接入 DashScope 模型实现图片描述、内容审核与指令式图像编辑/合并。前端使用 Vue 3 + Pinia + Axios 实现登录、图片管理、检索与历史页面；通过 Docker Compose 编排 Nginx、Java、Python、MySQL、Redis 五服务。项目完成 Maven 单元测试 26 例、前端生产构建、Maven 打包与 Python 安全逻辑运行级验证，并在文档中明确标注未验证链路。
 >
 > **技术栈**：Java 17 / Spring Boot 3.2 / MyBatis-Plus / MySQL / Redis / JWT / Vue 3 / Python 3.13 / Flask / Transformers / CLIP / DashScope / DeepAgents / Docker Compose
 >
@@ -54,7 +54,7 @@
 
 ### 面向 Java 后端岗位的精简版（可选）
 
-> 负责 AIWear 业务后端（Spring Boot 3.2 + MyBatis-Plus）的用户认证、JWT 鉴权、图片上传编排、操作记录与 AOP 日志脱敏；通过 RestTemplate / HttpClient 与 Python AI 服务协作，完成图片审核、向量化、检索与 AI 编辑的调用链路；使用 MySQL + Redis 完成元数据与会话/向量存储，并参与 Docker Compose 多服务编排。具体独立完成模块 **待本人确认**。
+> 负责 AIWear 业务后端（Spring Boot 3.2 + MyBatis-Plus）的用户认证、JWT 鉴权（含会话吊销与密钥强度校验）、图片上传编排、操作记录与 AOP 日志脱敏；通过 RestTemplate / HttpClient 与 Python AI 服务协作（统一超时、服务间令牌、SSRF 校验与结果判空），完成图片审核、向量化、检索与 AI 编辑的调用链路；使用 MySQL + Redis 完成元数据与会话/向量存储，并参与 Docker Compose 多服务编排。具体独立完成模块 **待本人确认**。
 
 ## 3. 使用前提醒
 

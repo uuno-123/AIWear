@@ -31,7 +31,7 @@
 | AI 编辑前后对比（需真实 DashScope Key） | 待补充 |
 | 容器运行状态与健康检查输出 | 待补充（仅完成脚本语法校验） |
 
-已有真实验证证据见 `docs/VERIFICATION_REPORT.md`：13 个 Java 单元测试通过、前端生产构建通过、Python 服务可导入且 CLIP 模型可加载、Compose 配置静态校验通过。
+已有真实验证证据见 `docs/VERIFICATION_REPORT.md`：26 个 Java 单元测试通过、前端生产构建通过、Python 安全逻辑真实运行验证通过、Compose 配置静态校验通过。
 
 ---
 
@@ -40,18 +40,15 @@
 ```mermaid
 flowchart LR
     U["浏览器"] -->|HTTP| N["Nginx :8080"]
-    N -->|"/"| FE["Vue 3 静态站点<br/>fronted/dist"]
-    N -->|"/api/"| J["Java Spring Boot :8081<br/>业务编排 / 鉴权 / 持久化"]
-    N -->|"/files/"| FS[("本地文件存储<br/>AIWear/local-oss")]
-
-    J -->|"MyBatis-Plus"| DB[("MySQL 8<br/>users / files / records")]
-    J -->|"StringRedisTemplate"| R[("Redis 7<br/>验证码 / JWT 会话")]
-    J -->|"复制文件"| FS
-    J -->|"HTTP: multipart / JSON<br/>aiwear-python:5000"| P["Python Flask AI 服务 :5000"]
-
-    P -->|"图像编码 512 维"| C["CLIP 本地模型<br/>clip-vit-base-patch16"]
+    N -->|"/"| FE["Vue 3 静态站点"]
+    N -->|"/api/ 与 /files/"| J["Java Spring Boot :8081"]
+    J -->|"MyBatis-Plus"| DB[("MySQL 8")]
+    J -->|"StringRedisTemplate"| R[("Redis 7")]
+    J -->|"本地文件读写"| FS[("本地文件存储 local-oss")]
+    J -->|"HTTP + X-Internal-Token"| P["Python Flask AI :5000"]
+    P -->|"图像编码 512 维"| C["CLIP 本地模型"]
     P -->|"向量与索引"| R
-    P -->|"描述 / 审核 / 打分 / 生图"| D["DashScope API<br/>qwen3-vl-plus / qwen3.7-plus<br/>qwen-image-2.0"]
+    P -->|"描述 / 审核 / 打分 / 生图"| D["DashScope API"]
 ```
 
 **数据流要点**
@@ -71,7 +68,7 @@ flowchart LR
 |---|---|---|
 | 邮箱验证码注册 / 登录 | `AIWear/src/main/java/com/bitejiuyeke/controller/UserController.java`、`service/impl/UserServiceImpl.java`、`util/VerificationCodeService.java`、`util/EmailService.java` | 代码完整；需真实 SMTP 配置才能验证发信 |
 | 用户名密码注册 / 登录 | 同上，BCrypt 密码哈希 | 代码完整 |
-| JWT 鉴权与登出 | `util/JwtUtil.java`；各 Controller 手工解析 `Authorization` | 代码完整；无 Spring Security，登出只删 Redis 键，旧 JWT 过期前仍可用 |
+| JWT 鉴权与登出 | `util/JwtUtil.java`；各 Controller 手工解析 `Authorization` | 代码完整；无 Spring Security；登出后 Redis 会话比对使旧 JWT 立即失效 |
 | 图片上传与审核 | `FileController.java` → `FileServiceImpl.java` → `PythonImageServiceImpl.validateImage()` → Python `/api/validate-image` | 代码完整；审核依赖 DashScope，未用真实 Key 验证 |
 | 我的图片列表 | `FileController.java#myImages`、`ImageFileMapper` | 代码完整 |
 | 以图搜图（CLIP） | Python `server.py#/api/search-image` 图搜图分支；`clip_image_to_512d()`、`cosine_similarity_512()` | 代码完整；CLIP 本地加载已验证，业务链路未端到端验证 |
@@ -79,7 +76,7 @@ flowchart LR
 | AI 图像编辑 | `FileServiceImpl.edit()` → Python `/api/skill/image` → `edit_image_tool` → DashScope `qwen-image-2.0` | 代码存在；未用真实 Key 验证 |
 | AI 图像合并 | `FileServiceImpl.merge()` → 同上 → `merge_image_tool` | 代码存在；未用真实 Key 验证 |
 | 操作历史 | `RecordController.java`、`RecordServiceImpl.java` | 代码完整 |
-| 日志与异常处理 | `log/ApiLogAspect.java`、`exception/GlobalExceptionHandler.java` | 代码完整；13 个单元测试覆盖切面、JWT 与验证码工具 |
+| 日志与异常处理 | `log/ApiLogAspect.java`、`exception/GlobalExceptionHandler.java` | 代码完整；26 个单元测试覆盖切面、JWT、验证码与跨服务 URL 安全逻辑 |
 
 前端对应页面：`fronted/src/views/LoginView.vue`、`ImagesView.vue`、`EditView.vue`、`MergeView.vue`、`RecordsView.vue`；接口封装在 `fronted/src/services/api.js`。
 
@@ -103,7 +100,7 @@ flowchart LR
 
 ### 6.1 Java 后端分层
 
-`Controller → Service(Impl) → Mapper → Entity/DTO`，统一返回 `Result{code,message,data}`。`GlobalExceptionHandler` 把业务异常转成同结构响应，`ApiLogAspect` 按注解记录调用并对密码、Token、验证码等参数名脱敏。`PythonImageServiceImpl` 专门封装四个跨服务调用：`validate-image`、`upload-image`、`search-image`、`skill/image`。
+`Controller → Service(Impl) → Mapper → Entity/DTO`，统一返回 `Result{code,message,data}`。`GlobalExceptionHandler` 把业务异常转成同结构响应，`ApiLogAspect` 按注解记录调用并对密码、Token、验证码等参数名脱敏。`PythonImageServiceImpl` 专门封装四个跨服务调用：`validate-image`、`upload-image`、`search-image`、`skill/image`，并统一处理连接/读取超时、服务间令牌、AI 结果判空与下载 SSRF 校验。
 
 ### 6.2 Python AI 服务设计
 
@@ -132,7 +129,7 @@ MySQL 表：`users`、`files`、`records`。文件先写入 `uploads/` 临时目
 
 ### 6.7 容器化设计
 
-`AIWear/Dockerfile` 使用 Maven/JDK17 构建、JRE17 运行的多阶段构建；`AIWearPython/Dockerfile` 使用 Python 3.13 slim，单独从 CPU 索引安装 Torch，gunicorn 单 worker + gthread。`deploy/docker-compose.yml` 编排五个服务，服务间用容器名互访，MySQL/Redis 只绑定 `127.0.0.1`。**已知限制**：Compose 中 `LOCAL_STORAGE_BASE_URL=/files/` 是相对 URL，浏览器可用，但 Python 下载与 Java 编辑/合并需要绝对 URL，完整链路尚未验证。
+`AIWear/Dockerfile` 使用 Maven/JDK17 构建、JRE17 运行的多阶段构建；`AIWearPython/Dockerfile` 使用 Python 3.13 slim，单独从 CPU 索引安装 Torch，gunicorn 单 worker + gthread。`deploy/docker-compose.yml` 编排五个服务，服务间用容器名互访，MySQL/Redis 只绑定 `127.0.0.1`。**双基址设计**：`LOCAL_STORAGE_BASE_URL=/files/` 供浏览器使用；`LOCAL_STORAGE_INTERNAL_BASE_URL=http://aiwear-web-back:8081` 供服务端把相对路径补全为容器内网绝对地址。容器内完整链路尚未实机验证。
 
 ---
 
@@ -164,11 +161,14 @@ docs/                    架构、技术细节、API、本地运行、开发笔�
 
 ```bash
 cp .env.example .env
-# 至少需要设置：MYSQL_PASSWORD、JWT_SECRET
+cp AIWearPython/.env.example AIWearPython/.env
+# 至少需要设置：MYSQL_PASSWORD、JWT_SECRET（32 位以上随机值，占位串会被启动校验拒绝）
 # 需要 AI / 邮件功能时再设置 DASHSCOPE_API_KEY、MAIL_USERNAME、MAIL_PASSWORD
+# 宿主跨服务取图需 LOCAL_STORAGE_INTERNAL_BASE_URL 与 AIWEAR_INTERNAL_BASE_URL 一致
+# 启用服务间鉴权时，Java 与 Python 的 PYTHON_INTERNAL_TOKEN 必须一致
 ```
 
-**本地宿主运行建议**把 `LOCAL_STORAGE_BASE_URL` 设为绝对地址 `http://127.0.0.1:8081/files`，这样 Python 服务才能下载到图片；Compose 中的相对 URL `/files/` 仅供浏览器使用，跨服务链路未验证。
+**宿主运行**：`LOCAL_STORAGE_BASE_URL` 使用绝对地址 `http://127.0.0.1:8081/files`，并配置 `LOCAL_STORAGE_INTERNAL_BASE_URL=http://127.0.0.1:8081`；Python 侧需设置一致的 `AIWEAR_INTERNAL_BASE_URL`，否则回环地址会被 SSRF 防护拒绝。若启用服务间鉴权，Java 与 Python 必须使用同一个 `PYTHON_INTERNAL_TOKEN`。
 
 ### 8.3 数据库初始化
 
@@ -245,25 +245,25 @@ bash scripts/e2e-test.sh
 
 ## 10. 项目难点与技术决策
 
-1. **双语言服务协作**：Java 负责业务与鉴权，Python 负责模型推理；通过 HTTP + 容器服务名解耦，代价是跨服务超时与异常传播需要持续加固。
+1. **双语言服务协作**：Java 负责业务与鉴权，Python 负责模型推理；通过 HTTP + 容器服务名解耦，跨服务调用统一加了连接/读取超时、服务间令牌与结果判空。
 2. **模型加载与复用**：CLIP 延迟加载 + 线程锁，避免服务启动即加载大模型；模型不打入镜像，通过 Volume 挂载。
 3. **图文检索的真实边界**：图搜图走 CLIP 余弦相似度；文搜图采用关键词与 LLM 兜底，这是权衡实现复杂度后的选择，也构成当前能力边界。
 4. **文件存储**：本地目录 + 静态路由简化演示；未使用对象存储，`OssService` 名称是历史遗留。
-5. **容器编排**：五服务 Compose、健康检查、Volume 持久化；相对 URL 与跨服务下载的冲突是尚未解决的工程问题。
-6. **安全与可观测性**：密钥环境变量化、日志按参数名脱敏、异常统一封装；无 Spring Security、无接口限流。
+5. **容器编排**：五服务 Compose、健康检查、Volume 持久化；对外相对 URL 与对内绝对基址分离，容器 E2E 未实机验证。
+6. **安全与可观测性**：密钥环境变量化 + JWT 启动强度校验、服务间令牌、下载 SSRF 防护、日志脱敏、异常统一封装；无 Spring Security，登录/AI 接口仍无限流。
 
 ---
 
 ## 11. 当前限制
 
 - 文搜图**不是** CLIP 文本向量检索；`SearchImageResponse` 未向前端返回相似度。
-- 登出只删除 Redis 会话键，旧 JWT 在有效期（默认 2 小时）内仍可通过校验。
+- `/files/**` 静态资源无鉴权，知道路径即可读取图片，尚未实现签名 URL 或用户级访问控制。
 - 除上传向量化外，Java 调用 Python 的多数路径没有超时；Python `success` 字段未被严格校验。
 - 图片上传失败时，本地文件与 Redis 向量没有补偿清理；Redis 向量无 TTL 与删除联动。
 - DeepAgents 的 `SKILL.md` 实际未加载；DashScope 调用未用真实 Key 验证，data URI 格式等细节仍需实测。
 - Docker 镜像构建、容器启动、完整 Compose E2E 未通过；无真实运行截图、无压力测试与生产环境验证。
-- 无 Spring Security、无接口限流、无 HTTPS；Token 存 localStorage 存在 XSS 风险。
-- 无 Controller/Service 层自动化测试，现有 13 个测试仅覆盖工具类与日志切面。
+- 无 Spring Security、无 HTTPS；登录/AI 接口无限流（验证码已加失败次数锁定）；Token 存 localStorage 存在 XSS 风险。
+- 无 Controller/Mapper 层自动化测试；26 个测试覆盖工具类、日志切面与跨服务 URL 安全逻辑。
 
 ---
 
@@ -271,7 +271,7 @@ bash scripts/e2e-test.sh
 
 - 为文搜图接入 CLIP 文本编码器，实现真正的图文同空间检索；
 - 引入 Spring Security 或统一拦截器，实现 Token 吊销、刷新与最小权限；
-- 为所有跨服务调用补充超时、重试与失败补偿；
+- 为跨服务调用补充重试、熔断与失败补偿（超时已实现）；
 - 增加基于向量库（如 Milvus/pgvector）的检索与分页；
 - 修复 Compose 的文件 URL 可达性并完成容器端到端测试；
 - 补充真实页面截图、AI 编辑前后对比与端到端测试报告。

@@ -83,10 +83,10 @@ else
   skip "未配置真实 API Key，跳过 AI 生成类接口（不伪造结果）"
 fi
 
-echo "===== T9 登出（删除 Redis 会话键；JWT 过期前仍可用）===="
+echo "===== T9 登出（删除 Redis 会话键；会话比对使旧 JWT 立即失效）===="
 BODY="$TMPDIR_TEST/t9.json"
 code=$(code_of "$BODY" -X POST -H "Authorization: Bearer $TOKEN" "$BASE/api/user/logout")
-[ "$code" = "200" ] && grep -q '"code":200' "$BODY" && ok "登出接口成功（不验证旧 Token 失效）" || fail "登出失败"
+[ "$code" = "200" ] && grep -q '"code":200' "$BODY" && ok "登出接口成功（旧 Token 失效由 JwtUtilTest 覆盖，E2E 未实机验证）" || fail "登出失败"
 
 echo ""
 echo "===== 汇总: PASS=$PASS FAIL=$FAIL SKIP=$SKIP ====="

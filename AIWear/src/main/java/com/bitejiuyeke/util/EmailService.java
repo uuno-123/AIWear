@@ -20,6 +20,10 @@ public class EmailService {
 
     // 发送验证码邮件
     public boolean sendVerificationCode(String toEmail, String code) {
+        if (fromEmail == null || fromEmail.isBlank()) {
+            log.warn("邮件服务未配置 MAIL_USERNAME/MAIL_PASSWORD，无法发送验证码");
+            return false;
+        }
         try {
             SimpleMailMessage message = new SimpleMailMessage();
             message.setFrom(fromEmail);
@@ -32,9 +36,20 @@ public class EmailService {
             mailSender.send(message);
             return true;
         } catch (Exception e) {
-            log.error("验证码发送失败，收件人{}", toEmail);
+            // 安全修复：日志不打印完整邮箱明文，也不把底层异常消息透传到响应
+            log.error("验证码发送失败，收件人={}, type={}", maskEmail(toEmail), e.getClass().getSimpleName());
             return false;
         }
     }
 
+    private String maskEmail(String email) {
+        if (email == null) {
+            return "";
+        }
+        int at = email.indexOf('@');
+        if (at <= 0) {
+            return email.length() <= 2 ? "***" : email.charAt(0) + "***";
+        }
+        return email.charAt(0) + "***" + email.substring(at);
+    }
 }

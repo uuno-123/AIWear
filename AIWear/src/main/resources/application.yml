@@ -1,5 +1,10 @@
 server:
   port: ${SERVER_PORT:8081}
+  # 请求体 / 表单 / 请求头约束（nginx 侧同步为 50m，避免两层限制不一致）
+  tomcat:
+    max-http-form-post-size: 2MB
+    max-swallow-size: 2MB
+  max-http-request-header-size: 8KB
 
 spring:
   application:
@@ -7,15 +12,16 @@ spring:
 
   servlet:
     multipart:
-      # 与 OssService.max-size(50MB) 保持一致，避免上传在框架层被提前拦截
+      # 与 local.storage.max-size(50MB) 保持一致；max-request-size 预留 multipart 边界开销
       max-file-size: ${MAX_FILE_SIZE:50MB}
-      max-request-size: ${MAX_REQUEST_SIZE:50MB}
+      max-request-size: ${MAX_REQUEST_SIZE:55MB}
+      file-size-threshold: 1MB
 
-  # MySQL 数据源（敏感信息全部来自环境变量，文件中不含真实密码）
+  # MySQL 数据源：密码没有默认值，缺少环境变量时应用拒绝启动
   datasource:
     url: jdbc:mysql://${MYSQL_HOST:127.0.0.1}:${MYSQL_PORT:3307}/${MYSQL_DB:ai_wear}?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&characterEncoding=utf8
     username: ${MYSQL_USER:aiwear}
-    password: ${MYSQL_PASSWORD:}
+    password: ${MYSQL_PASSWORD}
     driver-class-name: com.mysql.cj.jdbc.Driver
 
   # Redis（Docker 部署时主机名改为容器服务名 aiwear-redis）
@@ -23,6 +29,8 @@ spring:
     redis:
       host: ${REDIS_HOST:127.0.0.1}
       port: ${REDIS_PORT:6379}
+      # 与 deploy/redis/conf 的 requirepass 对应；宿主无密码部署时留空
+      password: ${REDIS_PASSWORD:}
       database: ${REDIS_DB:0}
       timeout: ${REDIS_TIMEOUT:2000ms}
       lettuce:
@@ -32,7 +40,7 @@ spring:
           min-idle: 0
           max-wait: -1ms
 
-  # 邮件配置（授权码必须通过环境变量 MAIL_PASSWORD 提供）
+  # 邮件配置：授权码必须通过环境变量 MAIL_PASSWORD 提供（默认空，未配置时发码接口明确报错）
   mail:
     host: ${MAIL_HOST:smtp.qq.com}
     port: ${MAIL_PORT:587}
@@ -58,24 +66,30 @@ mybatis-plus:
       id-type: auto
 
 # JWT 配置
-# 说明：下面的默认值只是本地开发占位串（32 位以上，满足 HS256 算法要求）。
-# 生产环境必须通过环境变量 JWT_SECRET 覆盖为随机强密钥，否则存在令牌伪造风险。
+# 安全修复：不提供任何默认密钥。缺少 JWT_SECRET 或密钥强度不足时 JwtUtil 启动校验会拒绝启动。
 jwt:
-  secret: ${JWT_SECRET:aiwear-local-dev-placeholder-change-me-please-2026}
-  # 单位：小时。JWT 有效期与 Redis 缓存 TTL 均使用此值，保证二者一致。
+  secret: ${JWT_SECRET}
+  # 单位：小时。JWT 有效期与 Redis 会话 TTL 均使用此值，保证二者一致。
   expiration: ${JWT_EXPIRATION_HOURS:2}
 
 # 本地文件存储（暂代阿里云 OSS）
 local:
   storage:
     dir: ${LOCAL_STORAGE_DIR:local-oss}
+    # 对外 URL：Compose 下为同源相对路径 /files/，浏览器可直接使用
     base-url: ${LOCAL_STORAGE_BASE_URL:http://127.0.0.1:8081/files}
+    # 对内 URL 基址：服务端（Java / Python）下载图片时把相对 /files/xxx 补全为绝对地址
+    # Compose 下设为 http://aiwear-web-back:8081（容器服务名，仅内部网络可达）
+    internal-base-url: ${LOCAL_STORAGE_INTERNAL_BASE_URL:http://127.0.0.1:8081}
     max-size: ${LOCAL_STORAGE_MAX_SIZE:52428800}
 
 # Python AI 服务地址（Docker 部署时改为容器服务名 aiwear-python）
 python:
   service:
     base-url: ${PYTHON_SERVICE_BASE_URL:http://127.0.0.1:5000}
+    # 服务间内部令牌：非空时 Java 每次调用都带 X-Internal-Token，Python 侧校验
+    # 宿主独立开发可留空（不启用鉴权）；Compose 部署由 deploy/.env 强制注入
+    internal-token: ${PYTHON_INTERNAL_TOKEN:}
 
 # 自定义日志配置
 logging:

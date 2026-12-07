@@ -31,7 +31,7 @@
 
 - 认证：Bearer Token
 - 返回：`Result<String>`，`data` 为「退出成功」
-- 行为：删除 Redis 会话键。**注意**：`JwtUtil.getUserId()` 验签时不查该键，旧 Token 在过期前仍可用。
+- 行为：删除 Redis 会话键。`JwtUtil.getUserId()` 会比对会话中的当前 token，登出后旧 Token 立即失效。
 
 ### 1.4 POST `/file/upload/image`
 
@@ -92,7 +92,7 @@
 
 ## 2. Python AI 服务接口（内部）
 
-基础路径：`http://aiwear-python:5000`（容器）或 `http://127.0.0.1:5000`（宿主）。无鉴权，仅依赖内网隔离。
+基础路径：`http://aiwear-python:5000`（容器）或 `http://127.0.0.1:5000`（宿主）。内网隔离；配置 `PYTHON_INTERNAL_TOKEN` 后，请求必须携带一致的 `X-Internal-Token`（留空则不启用）。
 
 ### 2.1 POST `/api/validate-image`
 

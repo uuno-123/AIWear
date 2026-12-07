@@ -83,7 +83,7 @@ sequenceDiagram
     J-->>B: Result{url,fileName,fileSize}
 ```
 
-> 已知问题：`@Transactional` 只覆盖数据库；Python/Redis/文件的外部副作用无法回滚，失败时可能留下孤儿数据。Compose 中 `LOCAL_STORAGE_BASE_URL=/files/` 为相对 URL，Python 下载该地址会失败（未验证链路）。
+> 已知问题：`@Transactional` 只覆盖数据库；Python/Redis/文件的外部副作用无法回滚，失败时可能留下孤儿数据。相对 URL 已通过 `LOCAL_STORAGE_INTERNAL_BASE_URL` 在服务间补全，但容器 E2E 未实机验证。
 
 ### 3.2 以图搜图（CLIP）
 
@@ -160,7 +160,7 @@ sequenceDiagram
 | `clip:image:{imageId}` | String(JSON) | Python | `userId/imageId/ossUrl/description/embedding512` | 无 |
 | `clip:user:{userId}:image_ids` | Set | Python | 用户图片 ID 集合 | 无 |
 
-> 登出只删除 `jwt:user:{userId}`；`JwtUtil.getUserId()` 验签时不检查该键，因此旧 JWT 在过期前仍可用。
+> 登出删除 `jwt:user:{userId}`；`JwtUtil.getUserId()` 验签后还要比对 Redis 中的当前 token，旧 JWT 在登出后立即失效。
 
 ## 5. 容器编排拓扑
 

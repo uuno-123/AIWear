@@ -16,11 +16,24 @@ import static org.mockito.Mockito.*;
 // 验证码服务单元测试（不依赖真实 Redis）
 class VerificationCodeServiceTest {
 
+    private static final String EMAIL = "test@example.com";
+    private static final String CODE_KEY = "verification:code:" + EMAIL;
+    private static final String FAIL_KEY = "verification:fail:" + EMAIL;
+
     private final VerificationCodeService service = new VerificationCodeService();
+
+    private ValueOperations<String, String> mockRedis(String storedCode) {
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        ValueOperations<String, String> valueOps = mock(ValueOperations.class);
+        when(redis.opsForValue()).thenReturn(valueOps);
+        when(valueOps.get(CODE_KEY)).thenReturn(storedCode);
+        when(redis.delete(anyString())).thenReturn(true);
+        ReflectionTestUtils.setField(service, "redisTemplate", redis);
+        return valueOps;
+    }
 
     @Test
     void generateCode_shouldAlwaysBeSixDigits() {
-        // 修复验证：验证码必须严格 6 位（100000~999999）
         Set<String> codes = new HashSet<>();
         for (int i = 0; i < 10000; i++) {
             String code = service.generateCode();
@@ -30,47 +43,67 @@ class VerificationCodeServiceTest {
             assertTrue(value >= 100000 && value <= 999999, "验证码超出 6 位范围: " + code);
             codes.add(code);
         }
-        // 随机性检查：1 万次生成不应只有极少数取值
         assertTrue(codes.size() > 1000, "验证码随机性不足");
     }
 
     @Test
-    void saveCode_shouldStoreWithFiveMinuteExpiry() {
+    void saveCode_shouldStoreWithFiveMinuteExpiryAndResetFailures() {
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
         ValueOperations<String, String> valueOps = mock(ValueOperations.class);
         when(redis.opsForValue()).thenReturn(valueOps);
         ReflectionTestUtils.setField(service, "redisTemplate", redis);
 
-        service.saveCode("test@example.com", "123456");
+        service.saveCode(EMAIL, "123456");
 
-        verify(valueOps).set(eq("verification:code:test@example.com"), eq("123456"), eq(5L), eq(TimeUnit.MINUTES));
+        verify(valueOps).set(eq(CODE_KEY), eq("123456"), eq(5L), eq(TimeUnit.MINUTES));
+        verify(redis).delete(FAIL_KEY);
     }
 
     @Test
     void verifyCode_shouldConsumeOnlyOnMatch() {
-        StringRedisTemplate redis = mock(StringRedisTemplate.class);
-        ValueOperations<String, String> valueOps = mock(ValueOperations.class);
-        when(redis.opsForValue()).thenReturn(valueOps);
-        when(valueOps.get("verification:code:test@example.com")).thenReturn("654321");
-        when(redis.delete(anyString())).thenReturn(true);
-        ReflectionTestUtils.setField(service, "redisTemplate", redis);
+        mockRedis("654321");
 
-        assertFalse(service.verifyCode("test@example.com", "111111"), "错误验证码应校验失败");
-        verify(redis, never()).delete(anyString());
+        assertFalse(service.verifyCode(EMAIL, "111111"), "错误验证码应校验失败");
+        verify(redis(), never()).delete(CODE_KEY);
 
-        assertTrue(service.verifyCode("test@example.com", "654321"), "正确验证码应校验通过");
-        verify(redis, times(1)).delete("verification:code:test@example.com");
+        assertTrue(service.verifyCode(EMAIL, "654321"), "正确验证码应校验通过");
+        verify(redis(), times(1)).delete(CODE_KEY);
     }
 
     @Test
     void verifyCode_shouldHandleNullInput() {
+        mockRedis("123456");
+        assertFalse(service.verifyCode(EMAIL, null));
+    }
+
+    @Test
+    void verifyCode_shouldLockAfterTooManyFailures() {
+        // 安全修复验证：6 位验证码 5 分钟内可被穷举，达到 5 次失败必须作废并要求重新获取
+        ValueOperations<String, String> valueOps = mockRedis("654321");
+        when(valueOps.increment(anyString())).thenReturn(1L, 2L, 3L, 4L, 5L);
+
+        for (int i = 0; i < 4; i++) {
+            assertFalse(service.verifyCode(EMAIL, "000000"));
+        }
+        RuntimeException ex = assertThrows(RuntimeException.class,
+                () -> service.verifyCode(EMAIL, "000000"));
+        assertEquals("验证码尝试次数过多，请重新获取验证码", ex.getMessage());
+        verify(redis()).delete(CODE_KEY);
+        verify(redis()).delete(FAIL_KEY);
+    }
+
+    @Test
+    void deleteCode_shouldRemoveKeyForSendFailureRollback() {
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
-        ValueOperations<String, String> valueOps = mock(ValueOperations.class);
-        when(redis.opsForValue()).thenReturn(valueOps);
-        when(valueOps.get(anyString())).thenReturn("123456");
         ReflectionTestUtils.setField(service, "redisTemplate", redis);
 
-        // 修复验证：null 输入不再抛空指针
-        assertFalse(service.verifyCode("test@example.com", null));
+        service.deleteCode(EMAIL);
+
+        verify(redis).delete(CODE_KEY);
+    }
+
+    // 从被测服务反查注入的 mock StringRedisTemplate，避免每个测试重复持有引用
+    private StringRedisTemplate redis() {
+        return (StringRedisTemplate) ReflectionTestUtils.getField(service, "redisTemplate");
     }
 }

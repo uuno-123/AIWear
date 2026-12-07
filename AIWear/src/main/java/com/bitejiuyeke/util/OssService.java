@@ -36,15 +36,24 @@ public class OssService {
     // 保存文件到本地存储目录，并返回可访问的 http 地址
     public String upload(String objectKey, File localFile, String contentType) {
         try {
-            Path target = Paths.get(storageDir, objectKey).toAbsolutePath().normalize();
+            Path root = Paths.get(storageDir).toAbsolutePath().normalize();
+            // 安全修复：objectKey 必须解析到存储根目录之内，禁止 ../ 穿越与绝对路径覆盖
+            Path target = root.resolve(objectKey).normalize();
+            if (!target.startsWith(root)) {
+                throw new IllegalArgumentException("objectKey 超出存储根目录");
+            }
             Files.createDirectories(target.getParent());
             Files.copy(localFile.toPath(), target, StandardCopyOption.REPLACE_EXISTING);
-            String url = buildUrl(objectKey);
-            log.info("文件已保存到本地存储: {} -> {}", objectKey, url);
-            return url;
+            // 不打印完整 URL（它是无签名的永久直链，可能出现在日志采集系统里）
+            log.info("文件已保存到本地存储: {}", objectKey);
+            return buildUrl(objectKey);
+        } catch (IllegalArgumentException e) {
+            log.warn("拒绝非法存储路径: {}", e.getMessage());
+            throw new RuntimeException("非法存储路径");
         } catch (IOException e) {
-            log.error("文件保存到本地存储失败: {}", e.getMessage());
-            throw new RuntimeException("文件保存失败: " + e.getMessage());
+            // 不把底层 IO 异常（含绝对路径）透传给客户端
+            log.error("文件保存到本地存储失败: type={}", e.getClass().getSimpleName());
+            throw new RuntimeException("文件保存失败，请稍后重试");
         }
     }
 

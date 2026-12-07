@@ -22,11 +22,13 @@ AIWear 把业务编排、鉴权、持久化放在 Java Spring Boot，把模型�
 
 类名 `OssService`、字段名 `ossUrl`、配置文件注释「暂代 OSS」都暗示对象存储，但真实实现是 `Files.copy()` 写入本地 `local-oss/`。`pom.xml` 中的 `aliyun-sdk-oss` 依赖没有任何代码调用。本次未做大规模重命名，以免破坏正常业务逻辑；文档统一说明「本地文件存储」。
 
-## 4. Compose 相对 URL 冲突
+## 4. 对外相对 URL 与对内绝对基址的分离
 
-`LOCAL_STORAGE_BASE_URL=/files/` 的设计初衷是让浏览器能直接访问图片，避免写死 IP。但它同时被 Java 传给 Python 用于下载图片，Python 的 `requests.get()` 不接受相对 URL；Java 的 `edit/merge` 下载也要求绝对 URI。
+`LOCAL_STORAGE_BASE_URL=/files/` 的设计初衷是让浏览器能直接访问图片，避免写死 IP；但 Python 的 `requests.get()` 与 Java 的 `edit/merge` 下载都要求绝对 URL。
 
-当前处理：在 Compose 中显式标注已知限制，`docs/LOCAL_SETUP.md` 给出宿主运行的绝对 URL 方案。这是尚未解决的问题，不是已修复的能力。
+**本轮修复**：新增 `LOCAL_STORAGE_INTERNAL_BASE_URL`（Compose 下为 `http://aiwear-web-back:8081`）。Java 的 `toInternalUrl()` 把 `/files/xxx` 补全为内网绝对地址后再交给 Python / 下载器；Python 侧用 `AIWEAR_INTERNAL_BASE_URL` 作为 SSRF 白名单，仅放行该基址下的 `/files/` 路径。浏览器拿相对路径、服务间拿绝对地址，互不冲突。
+
+**验证边界**：该链路有单元测试与 Python 真实运行级 URL 校验，但容器内的完整跨服务取图未做实机 E2E（本机 Docker daemon 受限），见 `docs/VERIFICATION_REPORT.md`。
 
 ## 5. 日志切面吞异常问题
 
@@ -38,15 +40,17 @@ catch (Throwable e) {
 }
 ```
 
-并新增 5 个测试覆盖异常传播、业务文案保留、脱敏与无重复日志。当前 `mvn test` 13 个用例全部通过。
+并新增 5 个测试覆盖异常传播、业务文案保留、脱敏与无重复日志。本轮整改后 `mvn test` 共 26 个用例全部通过（新增跨服务 URL 安全测试）。
 
 ## 6. MySQL 初始化用户耦合
 
 早期 `inituser.sql` 硬编码用户名，修改 `.env` 中的 `MYSQL_USER` 会失败。现改为纯说明文件，依赖 MySQL 官方镜像的 `MYSQL_DATABASE/MYSQL_USER/MYSQL_PASSWORD` 自动初始化，避免改名耦合。库名仍硬编码在 `schema.sql` 的 `USE ai_wear;`，改 `MYSQL_DB` 时需注意。
 
-## 7. JWT 与登出语义
+## 7. JWT 会话与登出语义
 
-JWT 有效期与 Redis TTL 统一为 2 小时；`JwtUtil` 校验 `Bearer ` 前缀。登出只删除 `jwt:user:{userId}`，而 `getUserId()` 验签时不检查该键，因此旧 Token 在过期前仍可用。项目没有 Spring Security，鉴权是各接口手工解析。文档与 E2E 脚本都已按此真实行为修正。
+JWT 有效期与 Redis TTL 统一为 2 小时；`JwtUtil` 校验 `Bearer ` 前缀并做启动期密钥强度校验（无默认密钥，弱密钥/占位值拒绝启动）。
+
+**本轮修复**：每次签发带唯一 `jti`；`getUserId()` 在验签之外必须比对 Redis 中当前会话 token（常量时间比较），登出删除该键后旧 JWT 立即失效。项目仍没有 Spring Security，鉴权是各接口手工解析。对应行为由 `JwtUtilTest` 覆盖。
 
 ## 8. DeepAgents Skills 未生效
 
@@ -58,7 +62,7 @@ JWT 有效期与 Redis TTL 统一为 2 小时；`JwtUtil` 校验 `Bearer ` 前�
 
 1. 文搜图用例原本发送 JSON body，但 Controller 用 `@RequestParam`，参数不会绑定；改为 form-urlencoded，并把断言描述改为「接口连通」而非「CLIP 检索链路通」。
 2. AI 编辑用例字段名为 `imageUrl`，与 `EditImageRequest.image` 不符；改为 `image`。
-3. 登出用例原描述为「Token 失效验证」，但实际只删 Redis 键；改为不验证旧 Token 失效。
+3. 登出用例原描述为「Token 失效验证」，当时实现只删 Redis 键；本轮已实现会话比对，E2E 脚本仍不验证旧 Token 失效（未做容器 E2E）。
 
 ## 10. 仓库清理决策
 

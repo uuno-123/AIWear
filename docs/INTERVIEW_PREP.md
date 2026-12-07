@@ -46,7 +46,7 @@
 ### 9. Redis 在项目中发挥什么作用？
 
 **项目实现**：Java 侧存验证码（`verification:code:{email}`，5 分钟）和 JWT 会话（`jwt:user:{userId}`，2 小时）；Python 侧存 CLIP 向量 JSON（`clip:image:{imageId}`）和用户图片 ID 集合（`clip:user:{userId}:image_ids`）。
-**边界**：JWT 验签不查 Redis，登出删除键后旧 Token 仍有效；向量没有 TTL 和删除联动。
+**边界**：JWT 验签后会比对 Redis 会话 token（登出即失效）；向量没有 TTL 和删除联动。
 
 ### 10. Redis 向量索引怎么设计，为什么这么设计？
 
@@ -58,10 +58,10 @@
 **项目实现**：`JwtUtil` 用 HS256 签发，claims 含 userId/username，有效期 2 小时；Controller 手工调用 `getUserId()` 解析 `Bearer ` 前缀。项目没有 `spring-boot-starter-security`，也没有 Filter/Interceptor。
 **可补充**：Spring Security 会提供统一过滤器链、异常入口和权限注解；当前是轻量手写方案，适合演示但不适合生产。
 
-### 12. 登出为什么不彻底？如何改进？
+### 12. 登出后如何让旧 Token 失效？
 
-**项目实现**：`logout` 只删 Redis `jwt:user:{userId}`；`getUserId()` 只验签和过期校验，不查 Redis，所以旧 Token 在 2 小时内仍可用。
-**理论优化**：在统一拦截器中校验 Redis 会话键存在，或引入短效 Access Token + Refresh Token 并维护黑名单。
+**项目实现**：`logout` 删除 Redis `jwt:user:{userId}`；`getUserId()` 验签后用 `MessageDigest.isEqual` 常量时间比对 Redis 中当前 token，不一致即抛「登录状态已失效」，旧 Token 立即失效。每次签发带唯一 `jti`，避免同秒重签复用旧 token。该行为由 `JwtUtilTest` 覆盖。
+**理论优化**：引入统一拦截器做会话校验，或短效 Access Token + Refresh Token；当前仍是各 Controller 手工解析。
 
 ### 13. 用户注册登录流程是什么？
 
@@ -72,25 +72,25 @@
 **项目实现**：限制 `image/` 类型和 50MB；临时写 `uploads/images/`，审核通过后 `Files.copy()` 到 `local-oss/`，`/files/**` 静态映射读取。类名叫 `OssService` 但实际是本地存储，没有接入阿里云 OSS。
 **可补充**：真人面试要主动澄清命名遗留，避免被误认为接了云存储。
 
-### 15. Compose 中相对文件 URL 的冲突是什么？
+### 15. 对外相对 URL 与对内绝对地址如何共存？
 
-**项目实现**：`LOCAL_STORAGE_BASE_URL=/files/` 对浏览器可用，但 Python 的 `requests.get()` 和 Java 的 `URI.toURL()` 需要绝对 URL，因此跨服务取图链路不通。
-**处理与优化**：文档给出宿主运行的绝对地址方案；工程上可引入独立 `PUBLIC_BASE_URL` 与 `INTERNAL_BASE_URL`，或由服务端代理取图，而不是把浏览器 URL 直接给服务间使用。
+**项目实现**：`LOCAL_STORAGE_BASE_URL=/files/` 给浏览器；新增 `LOCAL_STORAGE_INTERNAL_BASE_URL`（Compose 下 `http://aiwear-web-back:8081`），Java `toInternalUrl()` 把 `/files/xxx` 补全后再交给 Python / 下载器。Python 侧 `AIWEAR_INTERNAL_BASE_URL` 作为 SSRF 白名单，只放行该基址下的 `/files/` 路径。
+**边界与优化**：该设计有单元测试与 Python 运行级 URL 校验，但容器 E2E 未实机跑通；后续可改为服务端代理取图，彻底消除服务间 URL 传递。
 
 ### 16. 如何处理跨服务异常？
 
-**项目实现**：四个调用的处理不一致——审核失败返回 false；上传向量化检查状态与 `success` 并抛异常；检索异常返回空列表；编辑/合并未检查 `success`。
-**理论优化**：统一封装超时、重试、熔断和错误码，定义跨服务契约（例如 success 与 error 必须一致）。
+**项目实现**：本轮统一了部分语义——所有调用有连接/读取超时；上传向量化检查状态与 `success`；编辑/合并用 `requireAiResult()` 校验 `success` 与 `url` 非空；下载失败清理临时文件。审核失败仍返回 false、检索异常仍返回空列表（fail-closed），属于有意的差异化处理。
+**理论优化**：统一错误码与重试/熔断策略，把差异收敛到显式的跨服务契约。
 
 ### 17. 服务超时和并发怎么处理？
 
-**项目现状**：只有上传向量化设了 30 秒超时；`RestTemplate` 默认无超时，Python gunicorn 为单 worker + 4 线程，`--timeout 300`。
-**理论优化**：给所有调用设置连接/读取超时，用线程池或异步任务处理长耗时 AI 生成，并加限流与队列。
+**项目实现**：`RestTemplate` 统一设置 5 秒连接 / 120 秒读取超时，JDK `HttpClient` 请求超时 30 秒，下载读取 30 秒；Python gunicorn 单 worker + 4 线程 `--timeout 300`。
+**理论优化**：用线程池或异步任务处理长耗时 AI 生成，并加队列与限流；重试、熔断尚未实现。
 
 ### 18. Python 返回 `success:true, url:""` 怎么办？
 
-**项目现状**：`skill_image()` 内部失败时可能返回空串，外层仍报成功；Java 未检查 `success`，随后下载空 URL 失败。
-**改进**：Python 内部异常必须返回 `success:false` 与错误原因；Java 检查 `success` 和 `url` 非空后再下载，并给用户友好提示。
+**本轮修复**：Java 侧新增 `requireAiResult()`，`success` 为 false 或 `url` 为空直接抛出可读错误，不再把空串交给下载器；`PythonImageServiceImplTest` 覆盖该行为。
+**剩余改进**：Python 内部异常仍应统一返回 `success:false` 与错误原因，避免语义分叉。
 
 ### 19. Docker Compose 如何编排五服务？
 
@@ -128,16 +128,27 @@
 
 ### 26. 项目测试做到什么程度？
 
-**项目实现**：`mvn test` 13 个用例通过，覆盖日志切面、JWT、验证码工具；前端生产构建通过；Python 可导入且 CLIP 可加载；Compose 配置静态校验通过。
+**项目实现**：`mvn test` 26 个用例通过，覆盖日志切面、JWT、验证码与跨服务 URL 安全；Python SSRF/令牌逻辑有 12 项真实运行级测试；前端生产构建、Maven 打包、Compose 静态校验通过。
 **边界**：没有 Controller/Service/E2E 测试，没有真实 DashScope/SMTP 调用，没有容器运行证据。
 
 ### 27. 你认为项目最大的技术债是什么？
 
-**参考回答**：第一是跨服务契约不统一（超时、success 字段、异常语义）；第二是文件 URL 的相对/绝对冲突；第三是认证体系不完整（登出不彻底、无统一拦截）；第四是检索实现与文档宣称的「CLIP 图文检索」有差距。我会在简历和面试中先讲已实现的边界，再讲这些改进方向。
+**参考回答**：第一是跨服务契约仍有差异（审核返回 false、检索返回空列表，且无重试/熔断）；第二是认证体系不完整（无 Spring Security、无统一拦截、`/files/**` 无鉴权、登录/AI 无限流）；第三是检索实现与文档宣称的「CLIP 图文检索」有差距；第四是容器 E2E 与真实 Key 链路未验证。相对 URL 冲突与登出不彻底已在本轮修复，不再算技术债。
 
 ### 28. 面试官质疑「这不算完整 CLIP 图文检索」时怎么回答？
 
 **参考回答**：您说得对。当前版本图搜图确实是 CLIP 向量检索，文搜图是关键词匹配加 LLM 兜底。我把它作为已知边界写进了 README 和架构文档，并把「接入 CLIP 文本编码器」列在后续规划里。这样表述比笼统说「图文检索」更准确，也说明我理解 CLIP 的双塔结构。
+
+### 29. 服务间鉴权与 SSRF 是怎么做的？
+
+**项目实现**：Nginx 只把 `/api/` 与 `/files/` 转发给 Java，Python 5000 端口不映射公网。配置 `PYTHON_INTERNAL_TOKEN` 后，Java 的所有 Python 请求带 `X-Internal-Token`，Flask `before_request` 用 `hmac.compare_digest` 校验；留空则不启用，兼容宿主开发。图片下载前校验协议、DNS 解析后的全部 IP（拒绝回环/私网/链路本地/元数据）、禁止 userinfo 与重定向，并限制 Content-Type 与 20MB 大小；内部 `/files/` 地址走 `AIWEAR_INTERNAL_BASE_URL` 白名单。
+**验证**：Python 12 项真实运行级测试 + Java 6 项 `PythonImageServiceImplTest`，覆盖 URL 白名单、私网/元数据拒绝、令牌 401/放行。
+**理论优化**：令牌轮换与 mTLS；把图片改为服务端直接读本地文件，彻底去掉 URL 下载面。
+
+### 30. JWT 密钥管理做了哪些加固？
+
+**项目实现**：`application.yml` 不再提供任何默认密钥，`JwtUtil.validateSecret()` 在启动时拒绝空值、长度不足 32 位以及含 `change_me`/`placeholder`/`example` 等占位串的值；`JwtUtilTest` 覆盖弱密钥与占位值拒绝。
+**边界**：仍是单密钥 HS256，没有密钥轮换、多租户隔离与 Spring Security 过滤器链。
 
 ---
 
@@ -145,8 +156,8 @@
 
 1. CLIP 双塔结构、投影维度、归一化与余弦相似度；
 2. 本项目「图搜图用 CLIP、文搜图不用」的真实边界；
-3. JWT 签发/验签、Redis 会话与登出失效的关系；
-4. 跨服务 HTTP 调用的超时、异常与契约设计；
+3. JWT 签发/验签、Redis 会话比对与登出失效的实现；
+4. 跨服务 HTTP 调用的超时、服务间令牌、SSRF 校验与契约设计；
 5. Redis 数据结构与向量检索的 N+1 问题；
 6. Docker Compose 服务名通信、Volume 持久化与端口暴露；
 7. 密钥环境变量化与 Git 历史扫描的必要性；

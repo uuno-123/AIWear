@@ -10,6 +10,7 @@ import org.aspectj.lang.reflect.MethodSignature;
 import org.springframework.stereotype.Component;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.lang.reflect.Method;
 import java.util.Arrays;
@@ -78,8 +79,8 @@ public class ApiLogAspect {
             logBuilder.append("请求参数：\n");
             for (int i = 0; i < args.length; i++) {
                 String paramName = paramNames != null && i < paramNames.length ? paramNames[i] : "arg" + i;
-                Object value = isSensitive(paramName) ? "***" : args[i];
-                logBuilder.append(" ").append(paramName).append(": ").append(value).append("\n");
+                logBuilder.append(" ").append(paramName).append(": ")
+                        .append(renderArg(paramName, args[i])).append("\n");
             }
         }
         // 安全修复：响应可能包含 JWT token / 用户信息，这里不再打印响应体
@@ -95,6 +96,29 @@ public class ApiLogAspect {
             return false;
         }
         return SENSITIVE_PARAM_NAMES.contains(paramName.toLowerCase());
+    }
+
+    /**
+     * 安全修复：只输出简单标量的值。
+     * 复杂对象（@RequestBody DTO、Servlet 对象等）一律不调用 toString()——Lombok @Data
+     * 生成的 toString 会把 AuthRequest.password / verificationCode 等明文打进日志，
+     * 而它们的参数名是 "request"，按参数名脱敏完全覆盖不到。
+     */
+    private String renderArg(String paramName, Object arg) {
+        if (isSensitive(paramName)) {
+            return "***";
+        }
+        if (arg == null) {
+            return "null";
+        }
+        if (arg instanceof MultipartFile) {
+            return "MultipartFile{size=" + ((MultipartFile) arg).getSize() + "}";
+        }
+        if (arg instanceof CharSequence || arg instanceof Number || arg instanceof Boolean
+                || arg instanceof Character || arg instanceof Enum) {
+            return String.valueOf(arg);
+        }
+        return arg.getClass().getSimpleName() + "{***}";
     }
 
 }

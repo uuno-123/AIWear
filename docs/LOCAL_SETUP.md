@@ -1,6 +1,6 @@
 # AIWear 本地运行指南
 
-本文给出**尽量贴近真实配置**的复现步骤，并明确哪些链路尚未验证。
+本文给出**尽量贴近真实配置**的复现步骤，并明确区分「已实现」「已本地验证」「未实机验证」。
 
 ## 1. 环境要求
 
@@ -20,16 +20,22 @@
 
 ## 2. 配置准备
 
+分别复制两个示例文件（都已被 `.gitignore` 忽略）：
+
 ```bash
-cp .env.example .env
+cp .env.example .env                        # Java 后端
+cp AIWearPython/.env.example AIWearPython/.env   # Python AI 服务
+cp deploy/.env.example deploy/.env          # Docker Compose（可选）
 ```
 
-至少设置：
+Java 侧至少设置：
 
 ```bash
 MYSQL_PASSWORD=<你的数据库密码>
 JWT_SECRET=<随机强密钥，建议 openssl rand -hex 32>
 ```
+
+> `application.yml` 不再提供任何默认 JWT 密钥。`JwtUtil.validateSecret()` 会在启动时拒绝空值、长度不足 32 位以及含 `change_me` / `placeholder` / `example` 的占位串，缺失时会直接启动失败。
 
 按需设置：
 
@@ -39,20 +45,25 @@ MAIL_USERNAME=<邮箱>
 MAIL_PASSWORD=<SMTP 授权码>
 ```
 
-### 关键配置冲突（必须理解）
+### 双基址设计（对外相对 URL + 对内绝对地址）
 
-`deploy/docker-compose.yml` 中 `LOCAL_STORAGE_BASE_URL=/files/` 是**相对 URL**：
+浏览器需要同源相对路径，服务间下载需要绝对地址，因此两者分开配置：
 
-- 浏览器可直接访问 `/files/images/xxx.png`；
-- 但 Python 的 `requests.get(oss_url)` 和 Java 的 `edit/merge` 下载要求**绝对 URL**，相对路径会失败。
+| 变量 | 作用 | 宿主示例 | Compose 示例 |
+|---|---|---|---|
+| `LOCAL_STORAGE_BASE_URL` | 返回给浏览器的图片 URL | `http://127.0.0.1:8081/files` | `/files/` |
+| `LOCAL_STORAGE_INTERNAL_BASE_URL` | Java 把 `/files/xxx` 补全为服务端可下载地址 | `http://127.0.0.1:8081` | `http://aiwear-web-back:8081` |
+| `AIWEAR_INTERNAL_BASE_URL` | Python 侧 SSRF 白名单，仅放行该基址下的 `/files/` 路径 | `http://127.0.0.1:8081` | `http://aiwear-web-back:8081` |
 
-**宿主运行请改为：**
+**关键点**：如果宿主运行时 Python 的 `AIWEAR_INTERNAL_BASE_URL` 与 Java 的 `LOCAL_STORAGE_INTERNAL_BASE_URL` 不一致，跨服务取图的内部地址会被 SSRF 防护当作回环 / 私网地址拒绝，上传向量化会失败。
 
-```bash
-LOCAL_STORAGE_BASE_URL=http://127.0.0.1:8081/files
-```
+### 服务间鉴权（可选）
 
-这是 `application.yml` 的默认值，适合 Java 与 Python 都跑在本机、Java 监听 8081 的场景。
+`PYTHON_INTERNAL_TOKEN` 由 Java 与 Python **共用同一个值**：Java 在所有 Python 请求上带 `X-Internal-Token`，Flask `before_request` 用常量时间比较校验。
+
+- 留空：不启用鉴权，便于宿主独立开发；
+- 非空：Java 与 Python 必须配置一致，否则所有 AI 接口返回 401；
+- Compose 由 `deploy/.env` 统一注入，示例值 `CHANGE_ME_INTERNAL_TOKEN` 必须替换。
 
 ## 3. 数据库初始化
 
@@ -84,7 +95,7 @@ pip install -r requirements.txt
 python server.py
 ```
 
-默认监听 `0.0.0.0:5000`。无 Key 时服务仍可启动，但图片描述、审核、AI 编辑/合并不可用。
+默认监听 `0.0.0.0:5000`。无 Key 时服务仍可启动，但图片描述、审核、AI 编辑/合并不可用。若 `.env` 中设置了 `PYTHON_INTERNAL_TOKEN`，所有请求必须携带一致的 `X-Internal-Token`。
 
 ### 5.2 Java 后端
 
@@ -102,6 +113,7 @@ REDIS_HOST=127.0.0.1 REDIS_PORT=6379 \
 JWT_SECRET=... \
 PYTHON_SERVICE_BASE_URL=http://127.0.0.1:5000 \
 LOCAL_STORAGE_BASE_URL=http://127.0.0.1:8081/files \
+LOCAL_STORAGE_INTERNAL_BASE_URL=http://127.0.0.1:8081 \
 java -jar target/*.jar
 ```
 
@@ -115,11 +127,11 @@ npm run dev
 
 访问 `http://localhost:5173`。Vite 把 `/api` 代理到 `http://localhost:8081`（默认值已与后端端口对齐）；可用 `fronted/.env.development.local` 中的 `PROXY_TARGET` 覆盖。
 
-## 6. Docker Compose 路径（配置参考，未完整验证）
+## 6. Docker Compose 路径（配置参考，未完整实机验证）
 
 ```bash
 cd deploy
-cp .env.example .env    # 填写 MYSQL_ROOT_PASSWORD / MYSQL_PASSWORD / JWT_SECRET 等
+cp .env.example .env    # 填写 MYSQL_ROOT_PASSWORD / MYSQL_PASSWORD / JWT_SECRET / PYTHON_INTERNAL_TOKEN
 cd ../fronted && npm run build && cd ../deploy
 docker compose -p aiwear up -d --build
 bash scripts/healthcheck.sh
@@ -130,9 +142,9 @@ bash scripts/e2e-test.sh
 
 **状态说明**：
 
-- `docker compose config --quiet` 已用占位变量通过静态校验；
-- 镜像构建、容器启动、健康检查、E2E 未在本机通过；
-- `LOCAL_STORAGE_BASE_URL=/files/` 的跨服务下载冲突尚未解决；
+- `docker compose config --quiet` 已用占位变量通过静态校验，并确认内部基址与令牌在 Java / Python 两侧一致；
+- 镜像构建、容器启动、健康检查、E2E **未在本机通过**（Docker daemon 受安全策略限制）；
+- 相对 URL 与跨服务下载已通过双基址在代码层分离，但容器内完整取图链路仍缺实机验证；
 - `deploy/docker-compose-mid.yml` 是不完整且不安全的草案，已从公开仓库移除，不要使用；
 - `deploy/server/` 下的脚本是历史运维草案，未验证，不属于本次交付的运行路径。
 
@@ -150,8 +162,10 @@ bash scripts/e2e-test.sh
 
 ## 8. 常见问题
 
-- **上传失败，Python 报 MissingSchema**：`LOCAL_STORAGE_BASE_URL` 用了相对路径，改为绝对地址。
-- **验证码邮件发不出去**：`MAIL_USERNAME` / `MAIL_PASSWORD` 未配置；发送失败时 Redis 验证码仍会占用 5 分钟。
-- **AI 编辑返回空 URL**：DashScope Key 为空或调用失败；Python 可能仍返回 `success:true`，需查看服务日志。
-- **登出后旧 Token 仍可用**：当前实现只删 Redis 键，JWT 验签不查 Redis，属于已知限制。
-- **Docker 起不来**：本机 daemon 受安全策略限制；这不是代码构建问题，Java/前端/Python 单独构建均已通过。
+- **上传向量化失败，Python 报内网地址被拒绝**：`AIWEAR_INTERNAL_BASE_URL` 与 Java 的 `LOCAL_STORAGE_INTERNAL_BASE_URL` 不一致，或宿主运行时未配置该变量。
+- **AI 接口全部 401**：`PYTHON_INTERNAL_TOKEN` 在 Java 与 Python 两侧不一致；宿主开发可直接留空关闭鉴权。
+- **应用启动即报 JWT_SECRET 未配置 / 占位值**：生成 32 位以上随机密钥，不要使用示例占位串。
+- **验证码邮件发不出去**：`MAIL_USERNAME` / `MAIL_PASSWORD` 未配置；发送失败时服务会回滚删除已写入的验证码。
+- **AI 编辑返回空 URL**：DashScope Key 为空或调用失败；Java 侧 `requireAiResult()` 现在会直接报「未返回图片地址」，不再把空串交给下载器。
+- **验证码连续试错**：5 次失败后验证码作废，需重新获取（防穷举）。
+- **Docker 起不来**：本机 daemon 受安全策略限制；这不是代码构建问题，Java / 前端 / Python 单独构建均已通过。

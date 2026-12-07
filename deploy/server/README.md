@@ -27,7 +27,7 @@ bash deploy/scripts/healthcheck.sh   # 健康检查
 bash deploy/scripts/e2e-test.sh      # 端到端脚本（AI 生成类默认跳过）
 ```
 
-Docker Compose 拓扑与已知限制见 `docs/ARCHITECTURE.md`、`docs/LOCAL_SETUP.md`。其中 `LOCAL_STORAGE_BASE_URL=/files/` 的相对 URL 与跨服务下载存在冲突，完整链路尚未验证。
+Docker Compose 拓扑与已知限制见 `docs/ARCHITECTURE.md`、`docs/LOCAL_SETUP.md`。相对 URL 与跨服务下载已通过 `LOCAL_STORAGE_INTERNAL_BASE_URL` 分离，但完整链路尚未实机验证。
 
 ## 安全边界（如实记录）
 

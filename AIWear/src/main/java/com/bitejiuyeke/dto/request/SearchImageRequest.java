@@ -1,5 +1,6 @@
 package com.bitejiuyeke.dto.request;
 
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -7,8 +8,8 @@ import org.springframework.web.multipart.MultipartFile;
 @Data
 public class SearchImageRequest {
 
+    @Size(max = 512, message = "检索关键词过长")
     private String query;
 
     private MultipartFile file;
-
 }

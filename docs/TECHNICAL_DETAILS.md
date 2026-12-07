@@ -101,7 +101,7 @@ if len(vec) != 512:
 - `search` 捕获异常返回空列表；
 - `edit`/`merge` 只读 `url`，未检查 `success`，Python 返回空 URL 时会继续下载并失败。
 
-这是面试中可以诚实讨论的技术债：**跨服务超时与失败语义不统一**。
+跨服务调用已统一加入连接/读取超时、服务间令牌、`success/url` 判空与临时文件清理；**尚未实现**重试、熔断与统一错误码，这是面试中可以诚实讨论的技术债。
 
 ## 4. 文件存储
 
@@ -140,11 +140,11 @@ Files.copy(localFile.toPath(), target, StandardCopyOption.REPLACE_EXISTING);
 - Java：`AIWear/Dockerfile` 多阶段构建，Maven + JDK17 编译，JRE17 运行 fat jar；`.dockerignore` 排除 `target/local-oss/uploads/.git`。
 - Python：`AIWearPython/Dockerfile` 基于 `python:3.13-slim`，CPU 版 Torch 从官方 CPU 索引单独安装，gunicorn 单 worker + gthread，`-w 1 -k gthread --threads 4 --timeout 300`。
 - Compose：五服务、内部网络、健康检查、Volume 持久化；服务间用容器名互访。
-- 已知冲突：`LOCAL_STORAGE_BASE_URL=/files/` 是相对 URL，浏览器可用，但 Python 的 `requests.get()` 与 Java 的下载需要绝对 URL，因此跨服务取图链路未验证。
+- 双基址：`LOCAL_STORAGE_BASE_URL=/files/` 给浏览器，`LOCAL_STORAGE_INTERNAL_BASE_URL` 给服务端；Java `toInternalUrl()` 补全相对路径，Python 用 `AIWEAR_INTERNAL_BASE_URL` 白名单放行。容器 E2E 未实机验证。
 
 ## 7. 测试覆盖真相
 
-`mvn test` 当前 13 个用例全部通过：
+`mvn test` 当前 26 个用例全部通过：
 
 - `ApiLogAspectTest`：5 个，覆盖异常传播、业务文案保留、脱敏、无重复日志；
 - `JwtUtilTest`：4 个，覆盖有效期/TTL 一致、Bearer 前缀、userId 解析；

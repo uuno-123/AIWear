@@ -19,10 +19,10 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.File;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -51,8 +51,13 @@ public class FileServiceImpl implements FileService {
     @Autowired
     private RecordService recordService;
 
+    /**
+     * 说明：本方法不使用 @Transactional。
+     * 上传链路跨「本地临时文件 -> 本地存储 -> Python 服务 / Redis 向量 -> MySQL」四个存储，
+     * JDBC 事务无法回滚前三者；保留事务注解只会造成「已保证原子性」的错觉并拉长事务边界。
+     * 失败路径会清理临时文件，跨存储一致性限制在文档中如实披露。
+     */
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public UploadImageResponse uploadImage(MultipartFile file, String authorization) {
         if (file == null) {
             throw new RuntimeException("缺少上传文件");
@@ -60,28 +65,30 @@ public class FileServiceImpl implements FileService {
         if (file.isEmpty()) {
             throw new RuntimeException("上传文件为空");
         }
-        if (file.getContentType() == null || !file.getContentType().startsWith("image/")) {
-            throw new RuntimeException("仅支持图片上传");
+        String contentType = file.getContentType();
+        if (contentType == null || !contentType.startsWith("image/")
+                || contentType.equalsIgnoreCase("image/svg+xml")) {
+            throw new RuntimeException("仅支持 PNG/JPEG/GIF/WEBP/BMP 图片，SVG 与可执行文件不允许上传");
         }
         long fileSize = file.getSize();
         if (fileSize > ossService.getMaxSize()) {
-            throw new RuntimeException("图片大小超过限制");
+            throw new RuntimeException("图片大小超过限制（50MB）");
+        }
+
+        // 安全修复：Content-Type 是客户端自报值，必须按文件头魔数判断真实图片类型，
+        // 并据此推导扩展名（不再信任客户端文件名里的任意扩展名 / 子路径）
+        String extension = detectImageExtension(file);
+        if (extension == null) {
+            throw new RuntimeException("文件内容不是受支持的图片格式");
         }
 
         String token = jwtUtil.parseToken(authorization);
-
         Long userId = jwtUtil.getUserId(token);
 
-        String originalFileName = file.getOriginalFilename();
-        if (originalFileName == null || originalFileName.isBlank()) {
-            originalFileName = "image";
-        }
-
-        String extension = getFileExtension(originalFileName, file.getContentType());
+        String originalFileName = sanitizeFileName(file.getOriginalFilename());
         String uuid = UUID.randomUUID().toString().replace("-", "");
 
-        // 本地“系统”存储路径：uploads/images/{uuid}.ext
-        Path localDir = Paths.get(uploadBaseDir, "images");
+        Path localDir = Paths.get(uploadBaseDir, "images").toAbsolutePath().normalize();
         try {
             Files.createDirectories(localDir);
         } catch (Exception e) {
@@ -89,24 +96,23 @@ public class FileServiceImpl implements FileService {
         }
 
         String finalLocalFileName = uuid + extension;
-        Path localFilePath = localDir.resolve(finalLocalFileName);
+        Path localFilePath = localDir.resolve(finalLocalFileName).normalize();
+        if (!localFilePath.startsWith(localDir)) {
+            throw new RuntimeException("非法上传路径");
+        }
 
-        boolean uploaded = false;
         try {
-            // 1) 上传到系统（本地存储）
             file.transferTo(localFilePath);
             if (!pythonImageService.validateImage(localFilePath)) {
                 throw new RuntimeException("图片审核不通过！");
             }
-            // 2) 同步到OSS
             String objectKey = "images/" + finalLocalFileName;
             File localFile = localFilePath.toFile();
-            String url = ossService.upload(objectKey, localFile, file.getContentType());
+            String url = ossService.upload(objectKey, localFile, contentType);
 
-            // 2.5) 上传到 Python（用于后续搜索向量化）
+            // 上传到 Python（用于后续搜索向量化）
             pythonImageService.uploadImage(userId, url);
 
-            // 3) 落库
             ImageFile record = new ImageFile();
             record.setUserId(userId);
             record.setFileName(originalFileName);
@@ -118,18 +124,20 @@ public class FileServiceImpl implements FileService {
             response.setUrl(url);
             response.setFileName(originalFileName);
             response.setFileSize(fileSize);
-            uploaded = true;
             return response;
+        } catch (RuntimeException e) {
+            log.error("图片上传失败: type={}, message={}", e.getClass().getSimpleName(), e.getMessage());
+            throw e;
         } catch (Exception e) {
-            log.error("图片上传失败，原因：{}", e.getMessage());
-            throw new RuntimeException(e.getMessage());
+            // 底层 IO / DB 异常不透传原始消息（可能含绝对路径或 SQL）
+            log.error("图片上传失败: type={}", e.getClass().getSimpleName());
+            throw new RuntimeException("图片上传失败，请稍后重试");
         } finally {
-            // OSS成功后可删除；失败时尽量保留方便排查
+            // 无论成功失败都删除临时文件，避免 uploads/images/ 长期累积
             try {
-                if (uploaded) {
-                    Files.deleteIfExists(localFilePath);
-                }
+                Files.deleteIfExists(localFilePath);
             } catch (Exception ignore) {
+                // 清理失败只影响磁盘占用，不覆盖真正的业务异常
             }
         }
     }
@@ -145,7 +153,6 @@ public class FileServiceImpl implements FileService {
 
     @Override
     public List<SearchImageResponse> search(String authorization, SearchImageRequest searchImageRequest) {
-        // 1. 先去获取用户id
         String token = jwtUtil.parseToken(authorization);
         Long userId = jwtUtil.getUserId(token);
         List<ImageFile> imageFiles = myImages(authorization);
@@ -153,28 +160,21 @@ public class FileServiceImpl implements FileService {
         for (ImageFile imageFile : imageFiles) {
             map.put(imageFile.getOssUrl(), imageFile.getFileName());
         }
-        // 2. 调用python服务
         List<SearchImageResponse> searchImageResponseList = pythonImageService.search(userId, searchImageRequest);
         for (SearchImageResponse searchImageResponse : searchImageResponseList) {
             searchImageResponse.setFileName(map.get(searchImageResponse.getFilePath()));
         }
-        // 3. 拿到数据，进行封装
         return searchImageResponseList;
     }
 
     @Override
     public EditImageResponse edit(String authorization, EditImageRequest editImageRequest) {
-        // 1. 鉴权 -> 用户只能编辑自己上传的图片
         List<ImageFile> imageFiles = myImages(authorization);
-        // 2. 判断当前图片地址是否包含在imageFiles的ossUrl字段集合中
         List<String> urls = imageFiles.stream().map(ImageFile::getOssUrl).toList();
         if (!urls.contains(editImageRequest.getImage())) {
             throw new RuntimeException("只能编辑自己上传的图片");
         }
-        // 3. 调用python服务，封装最后的返回结果
         EditImageResponse editImageResponse = pythonImageService.edit(editImageRequest);
-
-        // 新增调用记录
         Long userId = jwtUtil.getUserId(jwtUtil.parseToken(authorization));
         recordService.editSave(userId, editImageRequest, editImageResponse);
         return editImageResponse;
@@ -182,44 +182,62 @@ public class FileServiceImpl implements FileService {
 
     @Override
     public MergeImageResponse merge(String authorization, MergeImageRequest mergeImageRequest) {
-        // 1. 鉴权 -> 用户只能合并自己上传的图片
         List<ImageFile> imageFiles = myImages(authorization);
-        // 2. 判断上传的图片是否包含在imageFiles的ossUrl字段集合中
         List<String> urls = imageFiles.stream().map(ImageFile::getOssUrl).toList();
         if (!urls.contains(mergeImageRequest.getImage1()) || !urls.contains(mergeImageRequest.getImage2())) {
             throw new RuntimeException("只能合并自己上传的图片");
         }
-        // 3. 调用python服务
         MergeImageResponse mergeImageResponse = pythonImageService.merge(mergeImageRequest);
-        // 新增调用记录
         Long userId = jwtUtil.getUserId(jwtUtil.parseToken(authorization));
         recordService.mergeSave(userId, mergeImageRequest, mergeImageResponse);
         return mergeImageResponse;
     }
 
-    private String getFileExtension(String originalFileName, String contentType) {
-        if (originalFileName != null && originalFileName.contains(".")) {
-            String ext = originalFileName.substring(originalFileName.lastIndexOf(".")).toLowerCase(Locale.ROOT);
-            if (ext.length() <= 10) {
-                return ext;
+    /** 读取文件头 12 字节判断真实格式，返回白名单扩展名；不匹配返回 null。 */
+    private String detectImageExtension(MultipartFile file) {
+        byte[] header = new byte[12];
+        try (InputStream in = file.getInputStream()) {
+            int n = in.read(header);
+            if (n < 4) {
+                return null;
             }
+            int b0 = header[0] & 0xFF, b1 = header[1] & 0xFF, b2 = header[2] & 0xFF, b3 = header[3] & 0xFF;
+            if (b0 == 0x89 && b1 == 0x50 && b2 == 0x4E && b3 == 0x47) {
+                return ".png";
+            }
+            if (b0 == 0xFF && b1 == 0xD8 && b2 == 0xFF) {
+                return ".jpg";
+            }
+            if (b0 == 0x47 && b1 == 0x49 && b2 == 0x46 && b3 == 0x38) {
+                return ".gif";
+            }
+            if (n >= 12 && b0 == 0x52 && b1 == 0x49 && b2 == 0x46 && b3 == 0x46
+                    && (header[8] & 0xFF) == 0x57 && (header[9] & 0xFF) == 0x45
+                    && (header[10] & 0xFF) == 0x42 && (header[11] & 0xFF) == 0x50) {
+                return ".webp";
+            }
+            if (b0 == 0x42 && b1 == 0x4D) {
+                return ".bmp";
+            }
+            return null;
+        } catch (Exception e) {
+            log.warn("读取上传文件头失败: type={}", e.getClass().getSimpleName());
+            return null;
         }
-        if (contentType == null) {
-            return ".png";
+    }
+
+    /** 客户端文件名只作为展示用元数据：去掉路径部分、截断长度、过滤控制字符。 */
+    private String sanitizeFileName(String name) {
+        if (name == null || name.isBlank()) {
+            return "image";
         }
-        if (contentType.equalsIgnoreCase("image/png")) {
-            return ".png";
+        String base;
+        try {
+            base = Paths.get(name).getFileName().toString();
+        } catch (Exception e) {
+            base = name;
         }
-        if (contentType.equalsIgnoreCase("image/jpeg") || contentType.equalsIgnoreCase("image/jpg")) {
-            return ".jpg";
-        }
-        if (contentType.equalsIgnoreCase("image/gif")) {
-            return ".gif";
-        }
-        if (contentType.equalsIgnoreCase("image/webp")) {
-            return ".webp";
-        }
-        return ".png";
+        base = base.replaceAll("[\\r\\n<>\"'\\\\]", "_");
+        return base.length() > 200 ? base.substring(0, 200) : base;
     }
 }
-

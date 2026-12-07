@@ -6,6 +6,10 @@ import uuid
 import threading
 import re
 import traceback
+import hmac
+import ipaddress
+import socket
+from urllib.parse import urlparse
 
 from PIL import Image
 import requests
@@ -31,6 +35,88 @@ app = Flask(__name__)
 load_dotenv()
 
 API_KEY = os.getenv("DASHSCOPE_API_KEY")
+
+# ------------------------------------------------------------
+# 安全修复：服务间鉴权
+# Python 服务只在 Docker 内部网络被 Java 后端调用，不对公网暴露。
+# 配置 PYTHON_INTERNAL_TOKEN 后，所有 /api/ 请求必须携带一致的
+# X-Internal-Token；留空表示不启用（兼容宿主独立开发），令牌绝不硬编码。
+# ------------------------------------------------------------
+INTERNAL_TOKEN = os.getenv("PYTHON_INTERNAL_TOKEN", "")
+
+
+@app.before_request
+def require_internal_token():
+    if not INTERNAL_TOKEN:
+        return None
+    provided = request.headers.get("X-Internal-Token", "")
+    if not hmac.compare_digest(provided, INTERNAL_TOKEN):
+        return jsonify({"success": False, "error": "unauthorized"}), 401
+    return None
+
+
+# ------------------------------------------------------------
+# 安全修复：图片下载 SSRF 防护
+# 上传向量化接口接受 http(s) 图片地址，必须拒绝回环 / 私网 / 链路本地 /
+# 云元数据地址、危险协议、重定向绕过、超大文件与非图片响应。
+# 内部可信路径（AIWEAR_INTERNAL_BASE_URL 对应的 /files/**）走白名单，
+# 避免把 Java→Python 的正常跨服务取图一并误杀。
+# ------------------------------------------------------------
+MAX_IMAGE_BYTES = 20 * 1024 * 1024
+ALLOWED_IMAGE_CONTENT_TYPES = {
+    "image/jpeg", "image/png", "image/webp", "image/gif", "image/bmp",
+}
+INTERNAL_BASE_URL = os.getenv("AIWEAR_INTERNAL_BASE_URL", "").rstrip("/")
+
+
+def _assert_public_ip(ip_text):
+    ip = ipaddress.ip_address(ip_text)
+    if (ip.is_private or ip.is_loopback or ip.is_link_local
+            or ip.is_reserved or ip.is_multicast or ip.is_unspecified):
+        raise ValueError("禁止访问内网 / 回环 / 链路本地 / 云元数据地址")
+
+
+def _validate_image_url(url):
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError("图片地址仅支持 http/https 协议")
+    if not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError("图片地址格式不合法")
+    # 仅放行配置的可信内部基址下的 /files/ 路径
+    if INTERNAL_BASE_URL and url.startswith(INTERNAL_BASE_URL + "/files/"):
+        return
+    try:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        resolved = socket.getaddrinfo(parsed.hostname, port, proto=socket.IPPROTO_TCP)
+    except (socket.gaierror, ValueError):
+        raise ValueError("图片地址域名解析失败")
+    for info in resolved:
+        _assert_public_ip(info[4][0])
+
+
+def _download_image(url):
+    """校验 URL 后流式下载图片，限制大小、类型并禁止重定向。"""
+    _validate_image_url(url)
+    with requests.get(url, timeout=(5, 20), allow_redirects=False, stream=True) as resp:
+        if resp.status_code in (301, 302, 303, 307, 308):
+            raise ValueError("图片地址不允许重定向")
+        if resp.status_code != 200:
+            raise ValueError("下载图片失败，status=%s" % resp.status_code)
+        content_type = resp.headers.get("Content-Type", "").split(";")[0].strip().lower()
+        if content_type and content_type not in ALLOWED_IMAGE_CONTENT_TYPES:
+            raise ValueError("响应不是允许的图片类型: %s" % content_type)
+        declared = resp.headers.get("Content-Length", "")
+        if declared.isdigit() and int(declared) > MAX_IMAGE_BYTES:
+            raise ValueError("图片超过 20MB 大小限制")
+        chunks, total = [], 0
+        for chunk in resp.iter_content(64 * 1024):
+            if not chunk:
+                continue
+            total += len(chunk)
+            if total > MAX_IMAGE_BYTES:
+                raise ValueError("图片超过 20MB 大小限制")
+            chunks.append(chunk)
+        return b"".join(chunks)
 
 # Redis 配置（优先读 .env，默认 Docker 本地：127.0.0.1:6379 / db 0）
 REDIS_HOST = os.getenv("REDIS_HOST", "127.0.0.1")
@@ -401,20 +487,8 @@ def upload_image_api():
         if not oss_url:
             return jsonify({"success": False, "error": "ossUrl/oss_address 不能为空"}), 400
 
-        # 下载图片（OSS 通常是可直接 GET 的公开/内网 URL）
-        resp = requests.get(oss_url, timeout=20)
-        if resp.status_code != 200:
-            return (
-                jsonify(
-                    {
-                        "success": False,
-                        "error": f"下载图片失败，status={resp.status_code}",
-                    }
-                ),
-                400,
-            )
-
-        image_data = resp.content
+        # 下载图片：先做 SSRF / 协议 / 类型 / 大小校验，再流式读取
+        image_data = _download_image(oss_url)
         if not image_data:
             return jsonify({"success": False, "error": "下载到的图片为空"}), 400
 
@@ -452,6 +526,9 @@ def upload_image_api():
             ),
             200,
         )
+    except ValueError as e:
+        # 参数 / SSRF 校验失败属于客户端错误，不返回 500
+        return jsonify({"success": False, "error": str(e)}), 400
     except Exception as e:
         print(f"/api/upload-image 执行失败: {e}")
         return jsonify({"success": False, "error": str(e)}), 500

@@ -96,12 +96,15 @@ services:
       REDIS_PORT: 6379
       REDIS_DB: 0
       PYTHON_SERVICE_BASE_URL: http://aiwear-python:5000
-      # 已知限制：/files/ 是相对 URL，浏览器可直接使用，但 Python 侧 requests.get()
-      # 与 Java 的 edit/merge 下载需要绝对 URL；完整跨服务链路在此配置下未验证。
-      # 本地可复现方案见 docs/LOCAL_SETUP.md。
+      # /files/ 是给浏览器的相对 URL；Java 与 Python 跨服务取图时用下面的内部基址
+      # 补全为容器网络内绝对地址，不经过公网。
+      # 说明：容器内完整端到端链路尚未实机验证，见 docs/VERIFICATION_REPORT.md。
       LOCAL_STORAGE_DIR: /app/local-oss
       LOCAL_STORAGE_BASE_URL: /files/
+      LOCAL_STORAGE_INTERNAL_BASE_URL: http://aiwear-web-back:8081
       LOCAL_STORAGE_MAX_SIZE: 52428800
+      # 服务间鉴权：与 aiwear-python 注入同一个值；留空则不启用
+      PYTHON_INTERNAL_TOKEN: ${PYTHON_INTERNAL_TOKEN:-}
       # 安全项：生产必须覆盖为随机强密钥
       JWT_SECRET: ${JWT_SECRET:?请在 deploy/.env 设置 JWT_SECRET}
       MAIL_HOST: ${MAIL_HOST:-smtp.qq.com}
@@ -146,6 +149,9 @@ services:
       FLASK_HOST: 0.0.0.0
       FLASK_PORT: 5000
       FLASK_DEBUG: "0"
+      # 服务间鉴权 / 内部可信图片基址（SSRF 白名单，仅放行 /files/ 路径）
+      PYTHON_INTERNAL_TOKEN: ${PYTHON_INTERNAL_TOKEN:-}
+      AIWEAR_INTERNAL_BASE_URL: http://aiwear-web-back:8081
     volumes:
       # 模型只读挂载，绝不打入镜像；/skills/ 已在镜像内
       - ../AIWearPython/models:/models:ro

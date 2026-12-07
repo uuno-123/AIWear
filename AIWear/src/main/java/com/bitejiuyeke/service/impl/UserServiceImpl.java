@@ -12,14 +12,22 @@ import com.bitejiuyeke.util.JwtUtil;
 import com.bitejiuyeke.util.VerificationCodeService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Locale;
+import java.util.concurrent.TimeUnit;
 
 // 用户实现类
 @Slf4j
 @Service
 public class UserServiceImpl implements UserService {
+
+    private static final String AUTH_FAIL_PREFIX = "auth:fail:";
+    private static final int MAX_AUTH_FAILURES = 5;
+    private static final int AUTH_LOCK_MINUTES = 10;
 
     @Autowired
     private EmailService emailService;
@@ -33,53 +41,57 @@ public class UserServiceImpl implements UserService {
     @Autowired
     private JwtUtil jwtUtil;
 
-    // 做密码加解密、校验的对象
-    private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+    @Autowired
+    private StringRedisTemplate redisTemplate;
 
+    private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
 
     @Override
     public boolean sendVerificationCode(SendVerificationCodeRequest request) {
-        String email = request.getEmail();
+        // 账号统一规范化：避免大小写/空格差异导致 Redis key 与 DB 查询不一致
+        String email = normalize(request.getEmail());
         if (verificationCodeService.hasCode(email)) {
-            throw new RuntimeException("验证码尚未过期，请勿重复发送");
+            throw new RuntimeException("验证码仍在有效期内，请查收邮件或稍后重试");
         }
         String code = verificationCodeService.generateCode();
         verificationCodeService.saveCode(email, code);
 
-        return emailService.sendVerificationCode(email, code);
+        boolean sent = emailService.sendVerificationCode(email, code);
+        if (!sent) {
+            // 安全修复：发信失败立即回滚验证码，避免用户 5 分钟内既收不到码又不能重发
+            verificationCodeService.deleteCode(email);
+            return false;
+        }
+        return true;
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public AuthResponse auth(AuthRequest request) {
-        // 1. 获取用户名
-        String account = request.getAccount();
-        // 2. 判断当前认证方式
+        String account = normalize(request.getAccount());
+        assertNotLocked(account);
+
         boolean isEmail = account.contains("@");
-        // 3. 查询用户是否存在
         LambdaQueryWrapper<User> queryWrapper = new LambdaQueryWrapper<>();
         queryWrapper.eq(User::getUsername, account);
         User user = userMapper.selectOne(queryWrapper);
-        // 4. 邮箱+验证码的方式
+
         if (isEmail) {
             String code = request.getVerificationCode();
             if (code == null || code.isEmpty()) {
                 throw new RuntimeException("验证码不能为空");
             }
-            // 5. 验证一下验证码
             if (!verificationCodeService.verifyCode(account, code)) {
                 throw new RuntimeException("验证码不存在或者已经过期");
             }
-            // 6. 处理新老用户
             if (user == null) {
                 user = new User();
                 user.setUsername(account);
                 user.setEmail(account);
                 userMapper.insert(user);
-                log.info("新用户注册成功，邮箱{}", user.getEmail());
+                log.info("新用户注册成功，邮箱{}", verificationCodeService.maskEmail(user.getEmail()));
             }
         } else {
-            // 7. 用户名+密码
             if (user == null) {
                 user = new User();
                 user.setUsername(account);
@@ -89,13 +101,16 @@ public class UserServiceImpl implements UserService {
                 user.setPasswordhash(passwordEncoder.encode(request.getPassword()));
                 userMapper.insert(user);
             } else {
-                // 8. 校验请求参数中的密码
-                if (user.getPasswordhash() == null || !passwordEncoder.matches(request.getPassword(), user.getPasswordhash())) {
+                // 安全修复：密码失败计数 + 临时锁定，阻断在线爆破
+                if (user.getPasswordhash() == null
+                        || !passwordEncoder.matches(request.getPassword(), user.getPasswordhash())) {
+                    recordAuthFailure(account);
                     throw new RuntimeException("用户名或密码错误");
                 }
             }
         }
 
+        clearAuthFailures(account);
         return createResponse(user);
     }
 
@@ -105,7 +120,36 @@ public class UserServiceImpl implements UserService {
         return jwtUtil.removeToken(token);
     }
 
-    // 返回认证的响应
+    private void assertNotLocked(String account) {
+        String value = redisTemplate.opsForValue().get(AUTH_FAIL_PREFIX + account);
+        if (value == null) {
+            return;
+        }
+        try {
+            if (Long.parseLong(value) >= MAX_AUTH_FAILURES) {
+                throw new RuntimeException("尝试次数过多，请稍后再试");
+            }
+        } catch (NumberFormatException ignored) {
+            // 脏数据按未锁定处理
+        }
+    }
+
+    private void recordAuthFailure(String account) {
+        String key = AUTH_FAIL_PREFIX + account;
+        Long incremented = redisTemplate.opsForValue().increment(key);
+        if (incremented == null || incremented == 1L) {
+            redisTemplate.expire(key, AUTH_LOCK_MINUTES, TimeUnit.MINUTES);
+        }
+    }
+
+    private void clearAuthFailures(String account) {
+        redisTemplate.delete(AUTH_FAIL_PREFIX + account);
+    }
+
+    private static String normalize(String account) {
+        return account == null ? "" : account.trim().toLowerCase(Locale.ROOT);
+    }
+
     private AuthResponse createResponse(User user) {
         AuthResponse response = new AuthResponse();
         response.setUserId(user.getId());
