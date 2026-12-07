@@ -1,0 +1,92 @@
+version: '3.8'
+# 启动命令: docker compose -p aiwear -f docker-compose-mid.yml up -d
+# 安全提示: 请先复制 deploy/.env.example 为 deploy/.env 并填入真实密码，
+#           .env 已被 .gitignore 忽略，绝不要提交到仓库。
+services:
+  aiwear-mysql:
+    container_name: aiwear-mysql
+    image: mysql:8.4.2
+    ports:
+      # 本机已有原生 mysqld 占用 3306，容器映射到 3307 避免冲突
+      - "3307:3306"
+    volumes:
+      # 数据挂载
+      - ../data/aiwear/mysql/data:/var/lib/mysql
+      # 初始化 SQL（仅首次启动、数据目录为空时执行）
+      - ./mysql/init:/docker-entrypoint-initdb.d
+      - ./mysql/sql:/opt/sql
+    command: [
+      'mysqld',
+      '--innodb-buffer-pool-size=80M',
+      '--character-set-server=utf8mb4',
+      '--collation-server=utf8mb4_unicode_ci',
+      '--default-time-zone=+8:00',
+      '--lower-case-table-names=1',
+      '--explicit_defaults_for_timestamp=true',
+      '--server-id=1',
+      '--log-bin=mysql-bin',
+      '--binlog-ignore-db=mysql',
+      '--binlog-cache-size=256M',
+      '--binlog-format=ROW',
+      '--max_connections=2000'
+    ]
+    restart: always
+    networks:
+      - aiwear_network
+    healthcheck:
+      # 账号密码通过环境变量注入，与下方 environment 保持一致
+      test: mysql --user=${MYSQL_USER:-aiwear} -h127.0.0.1 --password='${MYSQL_PASSWORD}' -e "SELECT 1;"
+      start_period: 30s
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    environment:
+      TZ: Asia/Shanghai
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?请在 deploy/.env 中设置 MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DB:-ai_wear}             # 数据库名 ai_wear
+      MYSQL_USER: ${MYSQL_USER:-aiwear}                # 账号 aiwear
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?请在 deploy/.env 中设置 MYSQL_PASSWORD}
+    ulimits:
+      nproc: 65535
+      nofile:
+        soft: 20000
+        hard: 40000
+
+  aiwear-redis:
+    container_name: aiwear-redis
+    image: redis:7.0.15
+    ports:
+      - "6379:6379"
+    volumes:
+      - ./redis/conf/redis.conf:/usr/local/etc/redis/redis.conf
+      - ../data/aiwear/redis/data:/data
+    command: redis-server /usr/local/etc/redis/redis.conf
+    restart: always
+    networks:
+      - aiwear_network
+    healthcheck:
+      test: [ "CMD", "redis-cli", "ping" ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  aiwear-web:
+    image: nginx:1.24.0
+    container_name: aiwear-web
+    restart: always
+    networks:
+      - aiwear_network
+    ports:
+      # Windows 系统保留了 80 端口（netsh excludedportrange），改用 8080 对外映射
+      - "8080:80"
+    volumes:
+      - ./nginx/conf/nginx.conf:/etc/nginx/nginx.conf
+      - ./nginx/web/dist:/data/aiwear/web/dist
+    ulimits:
+      nproc: 65535
+      nofile:
+        soft: 20000
+        hard: 40000
+
+networks:
+  aiwear_network:

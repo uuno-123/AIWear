@@ -1,0 +1,183 @@
+# ============================================================
+# AIWear 完整部署 Compose（5 服务）
+#   aiwear-mysql  : MySQL 8.4.2
+#   aiwear-redis  : Redis 7
+#   aiwear-web-back : Java Spring Boot 后端（aiwear-web-back:8081）
+#   aiwear-python   : Python Flask AI 服务（aiwear-python:5000）
+#   aiwear-web      : Nginx + Vue 静态站点（对外 8080）
+# 启动: cd deploy && cp .env.example .env  # 填入真实密钥
+#       docker compose -p aiwear up -d --build
+# 说明: 所有服务间通信走内部网络 aiwear_network，绝不使用 localhost 互访。
+#       MySQL/Redis 仅绑定 127.0.0.1 供本机运维，不对公网暴露。
+#       真实密钥全部来自 deploy/.env 或运行环境，不写入镜像。
+# ============================================================
+name: aiwear
+
+services:
+  # ---------------- MySQL ----------------
+  aiwear-mysql:
+    image: mysql:8.4.2
+    container_name: aiwear-mysql
+    restart: unless-stopped
+    ports:
+      # 仅宿主机本机可连，供 DBeaver 等运维工具使用；生产公网无需此映射
+      - "127.0.0.1:3307:3306"
+    environment:
+      TZ: Asia/Shanghai
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?请在 deploy/.env 设置 MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DB:-ai_wear}
+      MYSQL_USER: ${MYSQL_USER:-aiwear}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?请在 deploy/.env 设置 MYSQL_PASSWORD}
+    volumes:
+      - ../data/aiwear/mysql/data:/var/lib/mysql
+      # 仅在数据目录为空时执行一次；inituser.sql 已改为纯说明，不会硬编码账号
+      - ./mysql/init:/docker-entrypoint-initdb.d:ro
+      - ./mysql/sql:/opt/sql:ro
+    command: [
+      'mysqld',
+      '--innodb-buffer-pool-size=128M',
+      '--character-set-server=utf8mb4',
+      '--collation-server=utf8mb4_unicode_ci',
+      '--default-time-zone=+8:00',
+      '--lower-case-table-names=1',
+      '--explicit_defaults_for_timestamp=true',
+      '--server-id=1',
+      '--max_connections=500'
+    ]
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -p$$MYSQL_PASSWORD --silent"]
+      start_period: 40s
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    ulimits:
+      nproc: 65535
+      nofile: { soft: 20000, hard: 40000 }
+    networks: [aiwear_network]
+
+  # ---------------- Redis ----------------
+  aiwear-redis:
+    image: redis:7.0.15
+    container_name: aiwear-redis
+    restart: unless-stopped
+    ports:
+      # 仅本机可连；Java/Python 通过内部服务名 aiwear-redis 访问
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - ./redis/conf/redis.conf:/usr/local/etc/redis/redis.conf:ro
+      - ../data/aiwear/redis/data:/data
+    command: redis-server /usr/local/etc/redis/redis.conf
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [aiwear_network]
+
+  # ---------------- Java 后端 ----------------
+  aiwear-web-back:
+    build:
+      context: ../AIWear
+      dockerfile: Dockerfile
+    image: aiwear-back:local
+    container_name: aiwear-web-back
+    restart: unless-stopped
+    # 不映射端口到公网；如本机调试可临时加 "127.0.0.1:8081:8081"
+    environment:
+      TZ: Asia/Shanghai
+      SERVER_PORT: 8081
+      # 数据库/缓存/AI 服务全部使用容器服务名（关键：不能用 127.0.0.1）
+      MYSQL_HOST: aiwear-mysql
+      MYSQL_PORT: 3306
+      MYSQL_DB: ${MYSQL_DB:-ai_wear}
+      MYSQL_USER: ${MYSQL_USER:-aiwear}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?请在 deploy/.env 设置 MYSQL_PASSWORD}
+      REDIS_HOST: aiwear-redis
+      REDIS_PORT: 6379
+      REDIS_DB: 0
+      PYTHON_SERVICE_BASE_URL: http://aiwear-python:5000
+      # 图片 URL 用相对路径，避免写死 127.0.0.1 导致浏览器访问自身
+      LOCAL_STORAGE_DIR: /app/local-oss
+      LOCAL_STORAGE_BASE_URL: /files/
+      LOCAL_STORAGE_MAX_SIZE: 52428800
+      # 安全项：生产必须覆盖为随机强密钥
+      JWT_SECRET: ${JWT_SECRET:?请在 deploy/.env 设置 JWT_SECRET}
+      MAIL_HOST: ${MAIL_HOST:-smtp.qq.com}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:--Xms512m -Xmx1g}
+    volumes:
+      # 持久化用户图片；宿主目录已存在，挂载不会删除任何原始文件
+      - ../AIWear/local-oss:/app/local-oss
+      - ../AIWear/uploads:/app/uploads
+    depends_on:
+      aiwear-mysql:
+        condition: service_healthy
+      aiwear-redis:
+        condition: service_healthy
+    healthcheck:
+      # Java 无 /health 业务接口，使用 TCP 端口探测（JRE 镜像自带 bash）
+      test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/127.0.0.1/8081' 2>/dev/null || exit 1"]
+      start_period: 60s
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    networks: [aiwear_network]
+
+  # ---------------- Python AI 服务 ----------------
+  aiwear-python:
+    build:
+      context: ../AIWearPython
+      dockerfile: Dockerfile
+    image: aiwear-python:local
+    container_name: aiwear-python
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      # DashScope Key 由 .env 注入；留空则 AI 生成类接口不可用，其余功能不受影响
+      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
+      REDIS_HOST: aiwear-redis
+      REDIS_PORT: 6379
+      REDIS_DB: 0
+      CLIP_MODEL_DIR: /models/clip-vit-base-patch16
+      FLASK_HOST: 0.0.0.0
+      FLASK_PORT: 5000
+      FLASK_DEBUG: "0"
+    volumes:
+      # 模型只读挂载，绝不打入镜像；/skills/ 已在镜像内
+      - ../AIWearPython/models:/models:ro
+    depends_on:
+      aiwear-redis:
+        condition: service_healthy
+    healthcheck:
+      # 用镜像内已有的 python 做 TCP 探测，无需额外安装 curl/nc
+      test: ["CMD-SHELL", "python -c \"import socket;s=socket.socket();s.settimeout(3);s.connect(('127.0.0.1',5000))\" 2>/dev/null || exit 1"]
+      start_period: 40s
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    networks: [aiwear_network]
+
+  # ---------------- Nginx + Vue 前端 ----------------
+  aiwear-web:
+    image: nginx:1.24.0
+    container_name: aiwear-web
+    restart: unless-stopped
+    ports:
+      # 对外唯一入口（本机 8080 因 Windows 保留端口限制未用 80）
+      - "8080:80"
+    volumes:
+      - ./nginx/conf/nginx.conf:/etc/nginx/nginx.conf:ro
+      # 前端真实构建产物（需先在 fronted/ 执行 npm run build）
+      - ../fronted/dist:/data/aiwear/web/dist:ro
+    depends_on:
+      aiwear-web-back:
+        condition: service_healthy
+      aiwear-python:
+        condition: service_healthy
+    networks: [aiwear_network]
+
+networks:
+  aiwear_network:
+    driver: bridge

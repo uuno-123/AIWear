@@ -1,0 +1,221 @@
+/**
+ * 全局样式 — AI Wear
+ * 设计语言：编辑部式极简（暖白纸感底色、墨黑主色、发丝线边框、小圆角、大字距小型标签）。
+ * 定义 :root 主题变量、基础重置、通用 UI 类（.ui-card、.ui-btn、.ui-input 等），各页面可直接使用或覆盖。
+ */
+
+/* ========== 全局变量（色彩、圆角、阴影） ========== */
+:root {
+  /* 背景与表面 */
+  --bg: #F7F6F3;
+  --surface: #FFFFFF;
+  --card: #FFFFFF;
+  --card-solid: #FFFFFF;
+
+  /* 文字 */
+  --text: #141413;
+  --muted: #8A867D;
+  --text-2: #55524B;
+
+  /* 发丝线 */
+  --border: #E7E4DD;
+  --border-strong: #D6D2C8;
+
+  /* 主色（墨黑）与语义色 */
+  --ink: #141413;
+  --ink-hover: #2E2C28;
+  --primary: var(--ink);
+  --primary-600: var(--ink-hover);
+  --primary-soft: #F1EFEA;
+  --danger: #C4453D;
+
+  /* 阴影：克制，仅用于悬浮反馈 */
+  --shadow: 0 8px 24px rgba(20, 20, 19, 0.07);
+  --shadow-lg: 0 18px 48px rgba(20, 20, 19, 0.12);
+
+  /* 圆角与间距 */
+  --radius: 12px;
+  --radius-sm: 6px;
+  --space: 16px;
+
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue",
+    "PingFang SC", "Microsoft YaHei", Arial, sans-serif;
+  line-height: 1.6;
+  font-weight: 400;
+  color: var(--text);
+  background-color: var(--bg);
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* ========== 重置与基础 ========== */
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+}
+
+a {
+  color: var(--text);
+  text-decoration: none;
+}
+a:hover {
+  color: var(--ink-hover);
+}
+
+button,
+input,
+textarea,
+select {
+  font-family: inherit;
+}
+
+/* ========== 排版 ========== */
+.page-title {
+  margin: 0 0 6px;
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+.page-hint {
+  margin: 0 0 14px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* 小型大写标签（编辑部风眉题） */
+.eyebrow {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* ========== 品牌：AI Wear 字标 ========== */
+.wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--text);
+  white-space: nowrap;
+}
+.wordmark::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  background: var(--ink);
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+/* ========== 通用 UI 类 ========== */
+.ui-card {
+  background: var(--card-solid);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: none;
+}
+
+.ui-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  font-size: 14px;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+  user-select: none;
+}
+.ui-btn:active {
+  transform: translateY(1px);
+}
+.ui-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
+}
+.ui-btn-primary {
+  background: var(--ink);
+  color: #fff;
+  border-color: var(--ink);
+}
+.ui-btn-primary:hover:not(:disabled) {
+  background: var(--ink-hover);
+  border-color: var(--ink-hover);
+}
+.ui-btn-ghost {
+  background: transparent;
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+.ui-btn-ghost:hover:not(:disabled) {
+  border-color: var(--ink);
+}
+.ui-btn-soft {
+  background: var(--primary-soft);
+  color: var(--text);
+  border-color: transparent;
+}
+.ui-btn-soft:hover:not(:disabled) {
+  background: #E9E6DF;
+}
+.ui-btn-danger {
+  background: transparent;
+  color: var(--danger);
+  border-color: rgba(196, 69, 61, 0.35);
+}
+.ui-btn-danger:hover:not(:disabled) {
+  border-color: var(--danger);
+}
+
+.ui-input,
+.ui-textarea,
+.ui-select {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  outline: none;
+  background: var(--surface);
+  color: var(--text);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.ui-textarea {
+  resize: vertical;
+}
+.ui-input:focus,
+.ui-textarea:focus,
+.ui-select:focus {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 3px rgba(20, 20, 19, 0.06);
+}
+
+.ui-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 4px;
+  background: var(--primary-soft);
+  color: var(--text);
+  font-weight: 550;
+  font-size: 12px;
+}

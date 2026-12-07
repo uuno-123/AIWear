@@ -1,0 +1,13 @@
+# 构建上下文排除：真实密钥、虚拟环境、模型权重、数据、日志、IDE
+.env
+.env.*
+!.env.example
+.venv/
+models/
+data/
+__pycache__/
+*.pyc
+*.pyo
+*.log
+.idea/
+*.iml

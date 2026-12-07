@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="AI Wear">
+  <rect width="64" height="64" rx="15" fill="#141414"/>
+  <path d="M32 15.5 47.2 48.5h-7.4l-2.6-6.6H26.8l-2.6 6.6h-7.4L32 15.5Zm0 11.3-3.9 9.9h7.8L32 26.8Z" fill="#FFFFFF"/>
+  <circle cx="32" cy="53.5" r="2.2" fill="#8A8A8A"/>
+</svg>

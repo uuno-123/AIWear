@@ -1,0 +1,14 @@
+dashscope==1.25.9
+flask==3.1.3
+flask-cors==6.0.5
+langchain-community==0.4.2
+langchain-core==1.7.6
+pillow==13.0.0
+requests==2.34.2
+redis==7.3.0
+sympy==1.14.0
+transformers==5.22.2
+deepagents==0.7.34
+python-dotenv==1.2.4
+# 生产 WSGI 服务器（固定版本；torch 不在此声明，由 Dockerfile 从 CPU 索引单独安装）
+gunicorn==23.0.0

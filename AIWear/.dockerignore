@@ -1,0 +1,14 @@
+# 构建上下文排除：大目录、本地数据、IDE、密钥、测试
+target/
+.git/
+.gitignore
+.idea/
+*.iml
+*.log
+src/test/
+local-oss/
+uploads/
+data/
+.env
+.env.*
+!.env.example

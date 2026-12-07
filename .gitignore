@@ -1,0 +1,67 @@
+# ============================================================
+# AIWear 根目录 .gitignore
+# 目标：敏感信息 / 依赖缓存 / 数据产物 一律不进入 Git 仓库
+# 注意：本文件只阻止文件被跟踪，不会删除磁盘上的任何文件
+# ============================================================
+
+# ---------- 敏感信息：环境变量文件 ----------
+.env
+.env.*
+!.env.example
+!*.env.example
+*.env
+# 允许提交示例文件（占位值，不含真实密钥）
+
+# ---------- Java 构建产物 ----------
+target/
+*.class
+*.jar
+*.war
+!.mvn/wrapper/maven-wrapper.jar
+
+# ---------- Python ----------
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# ---------- 前端 ----------
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# ---------- 大体积资产（模型 / 数据 / 用户图片，不进仓库） ----------
+models/
+AIWearPython/models/
+data/
+uploads/
+AIWear/uploads/
+local-oss/
+AIWear/local-oss/
+
+# ---------- 日志与临时文件 ----------
+*.log
+logs/
+*.tmp
+*.temp
+*.bak
+*.swp
+~$*
+
+# ---------- IDE / 系统 ----------
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+
+# ---------- 备份目录（如误建在项目内则忽略） ----------
+AIWear_backup_*/
+*.zip
+*.tar.gz
+
+# ---------- 本地工作记忆（非项目交付物） ----------
+.workbuddy/
